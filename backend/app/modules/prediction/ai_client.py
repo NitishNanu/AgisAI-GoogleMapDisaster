@@ -19,7 +19,12 @@ class OllamaClient:
     def __init__(self) -> None:
         self.base_url = settings.OLLAMA_BASE_URL
         self.model = settings.OLLAMA_MODEL
-        self.timeout = settings.OLLAMA_TIMEOUT_SECONDS
+        timeout_val = float(settings.OLLAMA_TIMEOUT_SECONDS)
+        if getattr(settings, "ENVIRONMENT", "") == "testing":
+            timeout_val = min(1.0, timeout_val)
+        else:
+            timeout_val = min(10.0, timeout_val)
+        self.timeout = timeout_val
 
     async def generate_explanation(
         self,

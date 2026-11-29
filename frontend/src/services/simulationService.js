@@ -116,6 +116,24 @@ export const simulationService = {
     async createCheckpoint(name) {
         const response = await api.post("/simulation/replay/checkpoint", { name });
         return response.data?.data || null;
+    },
+
+    /**
+     * Get all named checkpoints
+     * GET /api/v1/simulation/replay/checkpoints
+     */
+    async getCheckpoints() {
+        const response = await api.get("/simulation/replay/checkpoints");
+        return response.data?.data || [];
+    },
+
+    /**
+     * Get replay memory stats
+     * GET /api/v1/simulation/replay/stats
+     */
+    async getReplayStats() {
+        const response = await api.get("/simulation/replay/stats");
+        return response.data?.data || null;
     }
 };
 

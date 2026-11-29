@@ -14,7 +14,7 @@ Case 9: Commander modification -> updated action override.
 Case 10: Concurrency -> row-level check prevents double-dispatch.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, patch, MagicMock
 
 import pytest
 
@@ -22,7 +22,8 @@ from app.modules.ai.decision_engine.candidates import CandidateGenerator
 from app.modules.ai.decision_engine.constraints import ConstraintEngine
 from app.modules.ai.decision_engine.engine import DecisionEngine
 from app.modules.ai.decision_engine.optimizer import GlobalAssignmentOptimizer
-from app.modules.ai.enums import DecisionStatus, PolicyType
+from app.modules.ai.enums import DecisionStatus, DecisionType, PolicyType
+from app.modules.ai.exceptions import DecisionStateTransitionException
 from app.modules.ai.providers.ollama_provider import OllamaExplanationProvider
 from app.modules.ai.schemas import (
     AIDecisionModifyRequest,
@@ -161,8 +162,8 @@ def test_case_2_two_incidents_compete() -> None:
     )
 
     # Critical incident gets the single ambulance due to higher priority weighting
-    assert 1 in result
-    assert result[1].resource_id == 1
+    assert 1 in result.assignments
+    assert result.assignments[1].resource_id == 1
 
 
 # -------------------------------------------------------------------------
@@ -358,8 +359,8 @@ async def test_case_7_engine_policy_fallback() -> None:
 @pytest.mark.asyncio
 async def test_case_8_commander_rejection() -> None:
     service = AIDecisionService()
-    mock_db = AsyncMock()
-    mock_decision = AsyncMock()
+    mock_db = MagicMock()
+    mock_decision = MagicMock()
     mock_decision.id = 1
     mock_decision.status = DecisionStatus.REVIEW_REQUIRED.value
 
@@ -373,6 +374,8 @@ async def test_case_8_commander_rejection() -> None:
             patch("app.modules.ai.repository.AIDecisionRepository.save_event"),
             patch("app.modules.ai.repository.AIDecisionRepository.save_feedback"),
             patch("app.modules.ai.events.AIDecisionEventPublisher.publish_decision_rejected"),
+            patch("app.modules.audit.service.AuditService.log"),
+            patch("app.modules.ai.schemas.AIDecisionResponse.model_validate", return_value=MagicMock()),
         ):
             await service.reject_decision(mock_db, 1, req, user)
             assert mock_decision.status == DecisionStatus.REJECTED.value
@@ -385,8 +388,8 @@ async def test_case_8_commander_rejection() -> None:
 @pytest.mark.asyncio
 async def test_case_9_commander_modification() -> None:
     service = AIDecisionService()
-    mock_db = AsyncMock()
-    mock_decision = AsyncMock()
+    mock_db = MagicMock()
+    mock_decision = MagicMock()
     mock_decision.id = 1
     mock_decision.status = DecisionStatus.REVIEW_REQUIRED.value
     mock_decision.action = {"resource_id": 1, "destination_hospital_id": 1}
@@ -403,6 +406,8 @@ async def test_case_9_commander_modification() -> None:
         with (
             patch("app.modules.ai.repository.AIDecisionRepository.save_event"),
             patch("app.modules.ai.repository.AIDecisionRepository.save_feedback"),
+            patch("app.modules.audit.service.AuditService.log"),
+            patch("app.modules.ai.schemas.AIDecisionResponse.model_validate", return_value=MagicMock()),
         ):
             await service.modify_decision(mock_db, 1, req, user)
             assert mock_decision.status == DecisionStatus.MODIFIED.value
@@ -420,6 +425,8 @@ def test_case_10_double_dispatch_protection() -> None:
         vehicle_type="AMBULANCE",
         availability=False,
         status="DISPATCHED",
+        latitude=30.7,
+        longitude=76.7,
     )
     constraint = ConstraintEngine()
     incident = IncidentStateDTO(
@@ -433,3 +440,58 @@ def test_case_10_double_dispatch_protection() -> None:
     result = constraint.evaluate_candidate(incident, busy_team)
     assert result.passed is False
     assert any("not available" in r for r in result.rejection_reasons)
+
+
+# -------------------------------------------------------------------------
+# Case 11: Execution Guard - Requires APPROVED or MODIFIED Status
+# -------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_case_11_execute_requires_approved_or_modified_status() -> None:
+    service = AIDecisionService()
+    mock_db = MagicMock()
+    user = User(id=1, email="commander@aegis.ai", role="COMMANDER")
+
+    # 1. Unapproved decision (e.g. REVIEW_REQUIRED) raises DecisionStateTransitionException
+    unapproved_decision = MagicMock()
+    unapproved_decision.id = 10
+    unapproved_decision.status = DecisionStatus.REVIEW_REQUIRED.value
+    unapproved_decision.decision_type = DecisionType.DISPATCH_RESOURCE.value
+
+    with patch.object(service, "get_decision", return_value=unapproved_decision):
+        with pytest.raises(DecisionStateTransitionException) as exc_info:
+            await service.execute_decision(mock_db, 10, user)
+        assert "must be APPROVED or MODIFIED first" in str(exc_info.value)
+        assert unapproved_decision.status == DecisionStatus.REVIEW_REQUIRED.value
+
+    # 2. Approved decision executes successfully
+    approved_decision = MagicMock()
+    approved_decision.id = 11
+    approved_decision.status = DecisionStatus.APPROVED.value
+    approved_decision.decision_type = "ALERT_HOSPITAL"
+    approved_decision.action = {}
+
+    with (
+        patch.object(service, "get_decision", return_value=approved_decision),
+        patch("app.modules.ai.repository.AIDecisionRepository.save_event"),
+        patch("app.modules.audit.service.AuditService.log"),
+        patch("app.modules.ai.schemas.AIDecisionResponse.model_validate", return_value=MagicMock()),
+    ):
+        await service.execute_decision(mock_db, 11, user)
+        assert approved_decision.status == DecisionStatus.EXECUTED.value
+
+    # 3. Modified decision executes successfully
+    modified_decision = MagicMock()
+    modified_decision.id = 12
+    modified_decision.status = DecisionStatus.MODIFIED.value
+    modified_decision.decision_type = "ALERT_HOSPITAL"
+    modified_decision.action = {}
+
+    with (
+        patch.object(service, "get_decision", return_value=modified_decision),
+        patch("app.modules.ai.repository.AIDecisionRepository.save_event"),
+        patch("app.modules.audit.service.AuditService.log"),
+        patch("app.modules.ai.schemas.AIDecisionResponse.model_validate", return_value=MagicMock()),
+    ):
+        await service.execute_decision(mock_db, 12, user)
+        assert modified_decision.status == DecisionStatus.EXECUTED.value
+

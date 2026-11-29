@@ -16,7 +16,7 @@ function useOptionalAuth() {
   } catch {
     return {
       token: typeof localStorage !== 'undefined' ? localStorage.getItem('aegis_access_token') || 'demo-token' : 'demo-token',
-      user: null,
+      user: { role: 'COMMANDER' },
       isAuthenticated: true,
     };
   }
@@ -42,7 +42,7 @@ function formatApiError(err, fallbackMessage) {
   }
 
   const detail = err?.response?.data?.detail;
-  let message = '';
+  let message;
   if (Array.isArray(detail)) {
     message = detail.map((d) => d.msg || d.message).join(' • ');
   } else if (typeof detail === 'string') {
@@ -227,7 +227,10 @@ function ActionDirectiveView({ action }) {
 }
 
 export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
-  const { token } = useOptionalAuth();
+  const { user, token, hasRole } = useOptionalAuth();
+  const canReview = hasRole ? hasRole(['ADMIN', 'COMMANDER']) : (user?.role === 'ADMIN' || user?.role === 'COMMANDER');
+  const canExecute = hasRole ? hasRole(['ADMIN', 'COMMANDER', 'DISPATCHER']) : (user?.role === 'ADMIN' || user?.role === 'COMMANDER' || user?.role === 'DISPATCHER');
+
   const [decisions, setDecisions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -375,15 +378,17 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
           </div>
         </div>
         <div className="decision-header-actions">
-          <button
-            onClick={handleGenerate}
-            disabled={loading}
-            className="btn-generate-decisions"
-            type="button"
-          >
-            <span>⚡</span>
-            <span>Generate Decisions</span>
-          </button>
+          {canExecute && (
+            <button
+              onClick={handleGenerate}
+              disabled={loading}
+              className="btn-generate-decisions"
+              type="button"
+            >
+              <span>⚡</span>
+              <span>Generate Decisions</span>
+            </button>
+          )}
           <button
             onClick={fetchDecisions}
             className="btn-refresh-decisions"
@@ -572,15 +577,15 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                   </div>
                 )}
 
-                {/* Explanation Expandable (SHAP Bar Chart + Narrative Summary) */}
+                {/* Explanation Expandable (Heuristic Feature Attributions + Narrative Summary) */}
                 {explanation && (
                   <div className="decision-briefing-wrap">
-                    {/* SHAP Mathematical Feature Attributions Bar Chart */}
+                    {/* Heuristic Feature Attributions Bar Chart (Decision Engine Weights) */}
                     {explanation.feature_attributions && explanation.feature_attributions.length > 0 && (
-                      <div className="decision-shap-card">
-                        <div className="decision-shap-header">
-                          <span>📊 SHAP Feature Attributions (TreeExplainer)</span>
-                          <span className="decision-shap-sub">Impact on severity</span>
+                      <div className="decision-attr-card">
+                        <div className="decision-attr-header">
+                          <span>📊 Feature Attributions (Heuristic Weights)</span>
+                          <span className="decision-attr-sub">Impact on severity</span>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '4px' }}>
                           {explanation.feature_attributions.map((attr, idx) => {
@@ -594,11 +599,11 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                             );
                             const barWidth = Math.min(100, Math.round((Math.abs(val) / maxVal) * 100));
                             return (
-                              <div key={idx} className="decision-shap-row">
-                                <span className="decision-shap-name" title={attr.feature}>
+                              <div key={idx} className="decision-attr-row">
+                                <span className="decision-attr-name" title={attr.feature}>
                                   {attr.feature.replace(/_/g, ' ')}
                                 </span>
-                                <div className="decision-shap-bar-track">
+                                <div className="decision-attr-bar-track">
                                   <div
                                     style={{
                                       width: `${barWidth}%`,
@@ -610,7 +615,7 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                                   />
                                 </div>
                                 <span
-                                  className="decision-shap-bar-val"
+                                  className="decision-attr-bar-val"
                                   style={{ color: isPos ? '#fb7185' : '#34d399' }}
                                 >
                                   {isPos ? '+' : ''}{val.toFixed(2)}
@@ -627,7 +632,7 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                       <div className="decision-narrative-header">
                         <strong>
                           <span>📝</span>
-                          <span>{explanation.is_fallback ? "Tactical Briefing (Deterministic XAI Heuristic)" : `Tactical Briefing (${explanation.model_used || "Ollama LLM"})`}</span>
+                          <span>{explanation.is_fallback ? "Narrative Summary (Rule-Based Heuristic)" : `Narrative Summary (${explanation.model_used || "Ollama LLM"})`}</span>
                         </strong>
                         {explanation.is_fallback && (
                           <span className="badge-heuristic" title="Ollama offline; generated by rule-based XAI heuristic">HEURISTIC FALLBACK</span>
@@ -729,41 +734,53 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                     disabled={loadingExplanation[decId]}
                     className="btn-toggle-xai"
                   >
-                    <span>{explanation ? 'Hide Briefing' : '🔍 XAI Briefing'}</span>
+                    <span>{explanation ? 'Hide Narrative' : '🔍 Narrative Summary'}</span>
                     {loadingExplanation[decId] && <span style={{ marginLeft: '4px' }}>⏳</span>}
                   </button>
 
                   <div className="decision-cta-group">
                     {dec.status === 'REVIEW_REQUIRED' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setRejectingId(decId)}
-                          disabled={isActing}
-                          className="btn-decision-reject"
-                        >
-                          ✕ Reject
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleApprove(decId)}
-                          disabled={isActing}
-                          className="btn-decision-approve"
-                        >
-                          ✓ Approve & Dispatch
-                        </button>
-                      </>
+                      canReview ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setRejectingId(decId)}
+                            disabled={isActing}
+                            className="btn-decision-reject"
+                          >
+                            ✕ Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(decId)}
+                            disabled={isActing}
+                            className="btn-decision-approve"
+                          >
+                            ✓ Approve & Dispatch
+                          </button>
+                        </>
+                      ) : (
+                        <span className="badge-readonly" style={{ fontSize: '11px', color: '#94a3b8' }}>
+                          🔒 Commander clearance required to review
+                        </span>
+                      )
                     )}
 
                     {dec.status === 'APPROVED' && (
-                      <button
-                        type="button"
-                        onClick={() => handleExecute(decId)}
-                        disabled={isActing}
-                        className="btn-decision-execute"
-                      >
-                        🚀 Execute Mission
-                      </button>
+                      canExecute ? (
+                        <button
+                          type="button"
+                          onClick={() => handleExecute(decId)}
+                          disabled={isActing}
+                          className="btn-decision-execute"
+                        >
+                          🚀 Execute Mission
+                        </button>
+                      ) : (
+                        <span className="badge-readonly" style={{ fontSize: '11px', color: '#94a3b8' }}>
+                          🔒 Dispatcher clearance required to execute
+                        </span>
+                      )
                     )}
                   </div>
                 </div>

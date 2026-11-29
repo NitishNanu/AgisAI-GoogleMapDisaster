@@ -1,5 +1,5 @@
 """
-AegisAI AI Autonomous Domain Agents Package.
+AegisAI Rule-Based Domain Agents Package.
 """
 
 from app.modules.ai.agents.incident_agent import IncidentIntelligenceAgent

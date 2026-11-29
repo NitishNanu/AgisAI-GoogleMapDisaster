@@ -29,6 +29,7 @@ from typing import Any
 import structlog
 
 from app.core.config.settings import settings
+from app.routing.geometry import segment_intersects_circle
 from app.modules.simulation.schemas import (
     BuildingState,
     CitizenState,
@@ -107,9 +108,26 @@ class DigitalTwinEngine:
         # Bounded event log ring buffer
         max_events = settings.SIMULATION_MAX_EVENT_LOG_SIZE
         self._event_log: deque[SimulationEvent] = deque(maxlen=max_events)
+        self._background_tasks: set[asyncio.Task] = set()
 
         self._initialized = True
         logger.info("digital_twin_engine_initialized", citizens=len(self.citizens))
+
+    def _create_safe_task(self, coro: Any) -> asyncio.Task | None:
+        """Create a background task safely without failing if no event loop is running."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if hasattr(coro, "close"):
+                try:
+                    coro.close()
+                except Exception:
+                    pass
+            return None
+        task = loop.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
 
     # --- Initialization ------------------------------------------------------
 
@@ -374,7 +392,7 @@ class DigitalTwinEngine:
 
         # 2. Publish to RabbitMQ in background — non-blocking
         try:
-            asyncio.create_task(self._publish_state(state))
+            self._create_safe_task(self._publish_state(state))
         except Exception:
             pass
 
@@ -408,7 +426,7 @@ class DigitalTwinEngine:
                 "buildings": changed_buildings,
                 "recent_events": [e.model_dump() for e in list(self._event_log)[-5:]],
             }
-            asyncio.create_task(
+            self._create_safe_task(
                 ws_manager.broadcast_to_channel("simulation", "SIMULATION_TICK_DELTA", delta_payload)
             )
         except Exception as ws_err:
@@ -429,6 +447,10 @@ class DigitalTwinEngine:
         self.weather.wind_speed_kmh = max(
             0.0,
             min(120.0, self.weather.wind_speed_kmh + random.uniform(-2.0, 3.0) * multiplier),
+        )
+        self.weather.wind_direction_degrees = round(
+            (self.weather.wind_direction_degrees + random.uniform(-5.0, 5.0) * multiplier) % 360.0,
+            1,
         )
         self.weather.humidity_percent = max(
             0.0,
@@ -483,46 +505,52 @@ class DigitalTwinEngine:
 
     def _simulate_roads(self) -> None:
         """
-        Update road segment states.
-
-        Roads near active disasters may become blocked.
-        Blocked roads have a 10% chance per tick of clearing.
+        Update road segment states using pure geometry intersection.
+        Roads intersecting active disaster hazard zones become BLOCKED.
+        When hazards clear, roads automatically recover.
         """
         for road in self.roads:
-            # Recovery chance for blocked roads
-            if road.is_blocked and random.random() < 0.10:
-                road.is_blocked = False
-                road.blocked_reason = None
-                road.congestion_factor = 1.0
-                self._log_event(
-                    SimulationEventType.ROAD_CLEARED,
-                    f"Road '{road.name}' has been cleared.",
-                    {"road_id": road.id},
-                )
-                continue
+            start_pt = (road.start_latitude, road.start_longitude)
+            end_pt = (road.end_latitude, road.end_longitude)
 
-            # Check proximity to active disasters
-            road_mid_lat = (road.start_latitude + road.end_latitude) / 2
-            road_mid_lon = (road.start_longitude + road.end_longitude) / 2
-
+            # Check exact geometry intersection against active disaster hazard zones
+            intersected_disaster = False
             for dis_lat, dis_lon, sev_val in self._active_disaster_locations:
-                dist_km = _haversine_km(road_mid_lat, road_mid_lon, dis_lat, dis_lon)
+                hazard_radius_m = 1200.0 if sev_val >= 4.0 else (800.0 if sev_val >= 2.0 else 500.0)
+                if segment_intersects_circle(start_pt, end_pt, (dis_lat, dis_lon), hazard_radius_m):
+                    intersected_disaster = True
+                    break
 
-                if dist_km < 0.5 and sev_val >= 3.0 and not road.is_blocked:
-                    # High-severity disaster very close — may block the road
-                    if random.random() < 0.20:
-                        road.is_blocked = True
-                        road.blocked_reason = "DISASTER_PROXIMITY"
-                        self.traffic.blocked_roads_count += 1
-                        self._log_event(
-                            SimulationEventType.ROAD_BLOCKED,
-                            f"Road '{road.name}' blocked due to nearby disaster.",
-                            {"road_id": road.id, "distance_km": round(dist_km, 2)},
-                        )
-                elif dist_km < 2.0:
-                    # Nearby disaster increases congestion
-                    road.congestion_factor = round(
-                        min(4.0, 1.0 + (2.0 - dist_km) * sev_val * 0.3), 2
+            if intersected_disaster:
+                if not road.is_blocked:
+                    road.is_blocked = True
+                    road.blocked_reason = "HAZARD_INTERSECTION"
+                    self.traffic.blocked_roads_count += 1
+                    self._log_event(
+                        SimulationEventType.ROAD_BLOCKED,
+                        f"Road '{road.name}' blocked due to active disaster hazard envelope.",
+                        {"road_id": road.id},
+                    )
+            else:
+                if road.is_blocked and road.blocked_reason in ("HAZARD_INTERSECTION", "DISASTER_PROXIMITY"):
+                    road.is_blocked = False
+                    road.blocked_reason = None
+                    road.congestion_factor = 1.0
+                    self.traffic.blocked_roads_count = max(0, self.traffic.blocked_roads_count - 1)
+                    self._log_event(
+                        SimulationEventType.ROAD_CLEARED,
+                        f"Road '{road.name}' has been cleared.",
+                        {"road_id": road.id},
+                    )
+                elif road.is_blocked and random.random() < 0.10:
+                    road.is_blocked = False
+                    road.blocked_reason = None
+                    road.congestion_factor = 1.0
+                    self.traffic.blocked_roads_count = max(0, self.traffic.blocked_roads_count - 1)
+                    self._log_event(
+                        SimulationEventType.ROAD_CLEARED,
+                        f"Road '{road.name}' has been cleared.",
+                        {"road_id": road.id},
                     )
 
     def _simulate_citizens(self) -> None:
@@ -696,6 +724,9 @@ class DigitalTwinEngine:
 
     async def _get_rabbitmq_exchange(self) -> Any:
         """Get or initialize a persistent RabbitMQ channel and exchange."""
+        if settings.ENVIRONMENT in ("testing", "test"):
+            return None
+
         import aio_pika  # noqa: PLC0415
         from app.core.events.rabbitmq import is_broker_accessible  # noqa: PLC0415
 

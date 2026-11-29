@@ -4,7 +4,9 @@ AegisAI AI Module — REST API Router.
 Exposes comprehensive endpoints for the AI Decision Intelligence layer.
 """
 
-from fastapi import APIRouter, Depends, Query, Request, status
+import io
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.common.response import ApiResponse
@@ -112,13 +114,13 @@ def get_decision(
     "/decisions/{decision_id}/approve",
     response_model=ApiResponse[AIDecisionResponse],
     summary="Approve an AI recommendation",
-    description="Approves decision and optionally executes transaction-safe dispatch.",
+    description="Approves decision and optionally executes transaction-safe dispatch. Requires Commander or Admin clearance.",
 )
 async def approve_decision(
     decision_id: str,
     payload: AIDecisionApproveRequest = AIDecisionApproveRequest(),
     db: Session = Depends(get_db),
-    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
     service: AIDecisionService = Depends(get_ai_service),
 ) -> ApiResponse[AIDecisionResponse]:
     approved = await service.approve_decision(
@@ -134,13 +136,13 @@ async def approve_decision(
     "/decisions/{decision_id}/reject",
     response_model=ApiResponse[AIDecisionResponse],
     summary="Reject an AI recommendation",
-    description="Rejects the AI decision and stores commander rationale for auditing.",
+    description="Rejects the AI decision and stores commander rationale for auditing. Requires Commander or Admin clearance.",
 )
 async def reject_decision(
     decision_id: str,
     payload: AIDecisionRejectRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
     service: AIDecisionService = Depends(get_ai_service),
 ) -> ApiResponse[AIDecisionResponse]:
     rejected = await service.reject_decision(
@@ -156,13 +158,13 @@ async def reject_decision(
     "/decisions/{decision_id}/modify",
     response_model=ApiResponse[AIDecisionResponse],
     summary="Modify an AI decision before approval",
-    description="Allows commander to override recommended unit or destination hospital.",
+    description="Allows commander to override recommended unit or destination hospital. Requires Commander or Admin clearance.",
 )
 async def modify_decision(
     decision_id: str,
     payload: AIDecisionModifyRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
     service: AIDecisionService = Depends(get_ai_service),
 ) -> ApiResponse[AIDecisionResponse]:
     modified = await service.modify_decision(
@@ -293,6 +295,10 @@ async def nlp_triage(
     return ApiResponse.ok(data=result, message="NLP text triage completed.")
 
 
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10MB
+ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
 @router.post(
     "/vision/triage",
     response_model=ApiResponse[dict],
@@ -300,12 +306,42 @@ async def nlp_triage(
     description="Analyzes disaster photograph for visible hazards, damage level, and bounding boxes.",
 )
 async def vision_triage(
-    payload: dict,
+    file: UploadFile = File(..., description="Disaster image file (JPEG, PNG, WebP up to 10MB)"),
     _: User = Depends(get_current_active_user),
 ) -> ApiResponse[dict]:
+    # 1. Validate MIME type
+    if not file.content_type or file.content_type.lower() not in ALLOWED_IMAGE_MIME_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported image format: '{file.content_type}'. Allowed MIME types: image/jpeg, image/png, image/webp.",
+        )
+
+    # 2. Read and validate file size (max 10MB)
+    contents = await file.read()
+    if len(contents) > MAX_IMAGE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image size exceeds 10MB limit (received {len(contents)} bytes).",
+        )
+
+    # 3. Decode and verify integrity with PIL
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(contents)) as img:
+            img.verify()
+    except Exception as img_err:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Corrupt or invalid image data: cannot decode with PIL ({img_err}).",
+        )
+
     from app.modules.ai.vision.service import cv_analyzer
 
-    image_name = payload.get("filename", "incident_image.jpg")
-    analysis = cv_analyzer.analyze_image_bytes(image_data=b"synthetic_bytes", filename=image_name)
-    return ApiResponse.ok(data=analysis, message="Computer vision image triage completed.")
+    image_name = file.filename or "incident_image.jpg"
+    analysis = cv_analyzer.analyze_image_bytes(image_data=contents, filename=image_name)
+    return ApiResponse.ok(
+        data=analysis,
+        message="Computer vision image triage completed (heuristic baseline).",
+    )
 

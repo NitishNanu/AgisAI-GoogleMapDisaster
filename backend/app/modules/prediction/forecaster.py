@@ -391,9 +391,12 @@ class TimeHorizonForecaster:
         cls,
         incidents: list[Any],
         wind_speed_kmh: float = 15.0,
+        wind_direction_degrees: float = 225.0,
     ) -> list[FireSpreadForecastDTO]:
         """
         Projects multi-horizon fire propagation envelopes.
+        Input wind_direction_degrees follows meteorological convention (direction FROM which wind blows).
+        Fire propagates downwind toward (wind_from + 180) % 360.
         """
         fires = [
             i for i in incidents if getattr(i, "disaster_type", "").upper() in ["FIRE", "WILDFIRE"]
@@ -407,7 +410,8 @@ class TimeHorizonForecaster:
             sev_mult = SEVERITY_FACTORS.get(sev, 1.5)
 
             velocity = round((wind_speed_kmh * 0.15) + (sev_mult * 2.0), 2)
-            direction = 45.0  # North-East vector
+            # Meteorological conversion: downwind propagation bearing
+            direction = round((float(wind_direction_degrees) + 180.0) % 360.0, 1)
 
             zones: list[FireSpreadZoneDTO] = [
                 FireSpreadZoneDTO(

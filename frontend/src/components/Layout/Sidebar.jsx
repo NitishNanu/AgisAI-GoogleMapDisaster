@@ -11,6 +11,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../../context/AuthContext";
 import wsManager from "../../services/websocketManager";
+import OfflineStatusBar from "./OfflineStatusBar";
 
 const NAV_ITEMS = [
     {
@@ -25,6 +26,13 @@ const NAV_ITEMS = [
         label: "Missions",
         icon: "📡",
         desc: "Active mission control & status",
+        badge: null,
+    },
+    {
+        id: "DECISIONS",
+        label: "AI Decisions",
+        icon: "🧠",
+        desc: "Human-in-the-loop tactical review",
         badge: null,
     },
     {
@@ -45,7 +53,7 @@ const NAV_ITEMS = [
         id: "PREDICTIONS",
         label: "Predictive AI",
         icon: "🔮",
-        desc: "AI-powered disaster forecasting",
+        desc: "Disaster forecasting & triage",
         badge: null,
     },
     {
@@ -136,16 +144,19 @@ export function Sidebar({
                 </button>
             </div>
 
-            {/* ── WS STATUS ── */}
+            {/* ── WS STATUS & OFFLINE QUEUE STATUS ── */}
             <div className={`sidebar-ws-status ${collapsed ? "collapsed" : ""}`}>
                 <span
                     className={`ws-dot ${wsIndicator.pulse ? "pulse" : ""}`}
                     style={{ background: wsIndicator.color }}
                 />
                 {!collapsed && (
-                    <span className="ws-label" style={{ color: wsIndicator.color }}>
-                        {wsIndicator.label}
-                    </span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        <span className="ws-label" style={{ color: wsIndicator.color }}>
+                            {wsIndicator.label}
+                        </span>
+                        <OfflineStatusBar />
+                    </div>
                 )}
             </div>
 

@@ -1,4 +1,4 @@
-﻿"""
+"""
 AegisAI Analytics Module — Repository.
 
 Handles all persistence and complex aggregation queries for analytics data.
@@ -139,8 +139,8 @@ class AnalyticsRepository:
         """Aggregate hospital bed and resource availability."""
         total = self._db.query(Hospital).count()
         operational = self._db.query(Hospital).filter(Hospital.is_operational.is_(True)).count()
-        total_beds = int(self._db.query(func.sum(Hospital.beds)).scalar() or 0)
-        total_icu = int(self._db.query(func.sum(Hospital.icu_beds)).scalar() or 0)
+        total_beds = int(self._db.query(func.sum(Hospital.total_beds)).scalar() or 0)
+        total_icu = int(self._db.query(func.sum(Hospital.icu_capacity)).scalar() or 0)
         oxygen_count = self._db.query(Hospital).filter(Hospital.oxygen_available.is_(True)).count()
 
         return {

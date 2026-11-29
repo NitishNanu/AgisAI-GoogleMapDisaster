@@ -362,6 +362,10 @@ class RLRecommendationRequest(BaseModel):
         le=100.0,
         description="Current shelter system utilization as a percentage",
     )
+    policy: str = Field(
+        default="rule_based",
+        description="'rule_based' (default operational policy) or 'ppo' (opt-in experiment)",
+    )
 
 
 class RLAction(BaseModel):

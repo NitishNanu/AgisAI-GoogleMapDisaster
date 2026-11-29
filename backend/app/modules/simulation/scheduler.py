@@ -1,4 +1,4 @@
-﻿"""
+"""
 AegisAI Simulation Module â€” Background Scheduler.
 
 Uses APScheduler to run the DigitalTwinEngine tick loop in the background.
@@ -31,8 +31,12 @@ def setup_scheduler() -> None:
     Initialize the APScheduler and add the tick job based on config.
     Should be called during application startup.
     """
-    if not settings.SIMULATION_AUTO_START:
-        logger.info("simulation_scheduler_disabled_in_config")
+    if settings.ENVIRONMENT in ("testing", "test") or not settings.SIMULATION_AUTO_START:
+        logger.info(
+            "simulation_scheduler_disabled_in_config",
+            environment=settings.ENVIRONMENT,
+            auto_start=settings.SIMULATION_AUTO_START,
+        )
         return
 
     # Add the job to run every X seconds

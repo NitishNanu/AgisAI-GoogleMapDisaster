@@ -21,7 +21,7 @@ logger = structlog.get_logger("aegis_ai.agents.base")
 
 class BaseAgent:
     """
-    Abstract Base Class for AegisAI Specialized Autonomous Domain Agents.
+    Abstract Base Class for AegisAI Specialized Rule-Based Domain Agents.
     """
 
     def __init__(self, agent_name: str, domain_role: str) -> None:

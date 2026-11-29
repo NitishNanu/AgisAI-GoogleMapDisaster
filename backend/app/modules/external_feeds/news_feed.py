@@ -11,11 +11,18 @@ from typing import Any
 
 import structlog
 
-from app.modules.ai.nlp.classifier import disaster_nlp_classifier
+from app.modules.ai.nlp.classifier import (
+    disaster_nlp_classifier,
+    map_nlp_to_incident_type,
+)
 from app.modules.ai.nlp.extractor import emergency_entity_extractor
 from app.modules.ai.nlp.geocoder import disaster_geocoder
 
 logger = structlog.get_logger("aegis_ai.feeds.news")
+
+# Confidence threshold derived from template-held-out validation set (97.49% precision at 34.61% coverage)
+NEWS_FEED_CONFIDENCE_THRESHOLD = 0.30
+
 
 # Standard breaking news wire samples for simulation/monitoring
 DEFAULT_EMERGENCY_WIRE_ITEMS = [
@@ -60,9 +67,11 @@ class EmergencyNewsFeed:
             cls_result = disaster_nlp_classifier.predict(headline)
             disaster_type = cls_result["predicted_class"]
 
-            # Ignore non-disasters
-            if disaster_type == "OTHER" or cls_result["confidence"] < 0.25:
+            # Filter non-disasters or below-threshold headlines
+            if disaster_type == "OTHER" or cls_result["confidence"] < NEWS_FEED_CONFIDENCE_THRESHOLD:
                 continue
+
+            mapped_disaster_type = map_nlp_to_incident_type(disaster_type) or disaster_type
 
             # 2. NER & Geocoding
             entities = emergency_entity_extractor.extract_entities(headline)
@@ -77,7 +86,8 @@ class EmergencyNewsFeed:
 
             alerts.append({
                 "source": f"NEWS_WIRE ({source_name})",
-                "disaster_type": disaster_type,
+                "disaster_type": mapped_disaster_type,
+                "raw_nlp_class": disaster_type,
                 "severity": severity,
                 "title": f"News Wire: {headline[:60]}...",
                 "description": headline,

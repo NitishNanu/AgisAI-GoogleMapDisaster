@@ -1,7 +1,7 @@
 """
 AegisAI AI Agents Module — API Router.
 
-Exposes specialized Autonomous Domain Agents:
+Exposes specialized Rule-Based Domain Agents:
 - Incident Intelligence & Triage Agent
 - Mission Operations & In-Flight Tracking Agent
 - Scenario Architect & Simulation Director Agent
@@ -14,11 +14,14 @@ from sqlalchemy.orm import Session
 
 from app.core.common.response import ApiResponse
 from app.core.database.session import get_db
-from app.core.security.jwt import get_current_active_user
+from app.core.security.jwt import RequireRole, get_current_active_user
+from app.modules.ai.agents.blackboard import BlackboardCoordinator
 from app.modules.ai.agents.incident_agent import IncidentIntelligenceAgent
 from app.modules.ai.agents.mission_agent import MissionOperationsAgent
 from app.modules.ai.agents.scenario_agent import ScenarioArchitectAgent
 from app.modules.ai.agents.schemas import (
+    BlackboardMessageDTO,
+    BlackboardRunResponse,
     HazardEnvelopeResponse,
     IncidentActionPlan,
     MissionMedevacRecommendation,
@@ -27,6 +30,7 @@ from app.modules.ai.agents.schemas import (
     ScenarioPromptGenerateRequest,
     ScenarioStressTestResult,
 )
+from app.modules.ai.models import BlackboardMessage
 from app.modules.auth.models import User
 from app.modules.incident.models import Incident
 
@@ -169,3 +173,120 @@ async def stress_test_scenario_config(
         return ApiResponse.ok(data=result, message="Scenario stress-test evaluation complete.")
     except Exception as err:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Agent stress-test error: {str(err)}")
+
+
+# ============================================================================
+# MULTI-AGENT BLACKBOARD ENDPOINTS
+# ============================================================================
+
+blackboard_coordinator = BlackboardCoordinator()
+
+
+@router.post(
+    "/blackboard/{incident_id}/run",
+    response_model=ApiResponse[BlackboardRunResponse],
+    summary="Execute multi-agent coordination round on incident blackboard",
+)
+def run_blackboard_coordination_round(
+    incident_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+) -> ApiResponse[BlackboardRunResponse]:
+    """
+    Executes a deterministic multi-agent coordination round over the incident blackboard:
+    1. DispatcherAgent evaluates available teams using Hungarian bipartite matching.
+    2. MedicalAgent analyzes receiving hospital beds and ICU capacity status.
+    3. GeospatialAgent evaluates hazard perimeter envelopes and road ingress corridors.
+    4. CommanderAgent resolves cross-agent conflicts and synthesizes a proposed unexecuted AIDecision.
+    """
+    try:
+        messages = blackboard_coordinator.run_round(
+            db=db,
+            incident_id=incident_id,
+            user_id=current_user.id,
+        )
+
+        commander_msg = next((m for m in messages if m.agent_name == "CommanderAgent"), None)
+        proposed_decision_id = (
+            commander_msg.content.get("proposed_decision_id") if commander_msg else None
+        )
+
+        round_num = messages[0].round_number if messages else 1
+
+        dto_list = [
+            BlackboardMessageDTO(
+                id=m.id,
+                incident_id=m.incident_id,
+                agent_name=m.agent_name,
+                round_number=m.round_number,
+                message_type=m.message_type,
+                content=m.content,
+                status=m.status,
+                created_at=m.created_at.isoformat() if m.created_at else None,
+            )
+            for m in messages
+        ]
+
+        response_payload = BlackboardRunResponse(
+            incident_id=incident_id,
+            round_number=round_num,
+            messages=dto_list,
+            proposed_decision_id=proposed_decision_id,
+            status="SUCCESS",
+        )
+        return ApiResponse.ok(
+            data=response_payload,
+            message="Multi-agent blackboard round executed successfully.",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
+    except Exception as err:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Blackboard execution error: {str(err)}",
+        )
+
+
+@router.get(
+    "/blackboard/{incident_id}/messages",
+    response_model=ApiResponse[list[BlackboardMessageDTO]],
+    summary="Retrieve blackboard conversation and deliberation history for incident",
+)
+def get_blackboard_messages(
+    incident_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+) -> ApiResponse[list[BlackboardMessageDTO]]:
+    """
+    Retrieves chronological history of blackboard messages posted for the specified incident.
+    """
+    incident = db.query(Incident).filter(Incident.id == incident_id).first()
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident #{incident_id} not found.",
+        )
+
+    db_msgs = (
+        db.query(BlackboardMessage)
+        .filter(BlackboardMessage.incident_id == incident_id)
+        .order_by(BlackboardMessage.round_number.asc(), BlackboardMessage.id.asc())
+        .all()
+    )
+
+    dtos = [
+        BlackboardMessageDTO(
+            id=m.id,
+            incident_id=m.incident_id,
+            agent_name=m.agent_name,
+            round_number=m.round_number,
+            message_type=m.message_type,
+            content=m.content,
+            status=m.status,
+            created_at=m.created_at.isoformat() if m.created_at else None,
+        )
+        for m in db_msgs
+    ]
+
+    return ApiResponse.ok(data=dtos, message="Blackboard messages retrieved.")
+

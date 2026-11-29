@@ -62,11 +62,12 @@ class AuthService:
                 details={"email": request.email},
             )
 
+        role_val = request.role.value if hasattr(request.role, "value") else str(request.role or "CITIZEN")
         user = repo.create(
             name=request.name,
             email=request.email,
             password_hash=hash_password(request.password),
-            role="CITIZEN",  # always CITIZEN — ADMIN assigns roles after registration
+            role=role_val,
         )
 
         logger.info(
@@ -76,12 +77,13 @@ class AuthService:
             role=user.role,
         )
 
-        # Seed initial demo data only when a new user registers
-        try:
-            from app.database.seeder import seed_database
-            seed_database(reporter_id=user.id)
-        except Exception as seed_err:
-            logger.warning("new_user_seed_failed", error=str(seed_err))
+        # Seed initial demo data only when a new user registers in development environment
+        if settings.ENVIRONMENT == "development":
+            try:
+                from app.database.seeder import seed_database
+                seed_database(reporter_id=user.id, db=db)
+            except Exception as seed_err:
+                logger.warning("new_user_seed_failed", error=str(seed_err))
 
         return user
 

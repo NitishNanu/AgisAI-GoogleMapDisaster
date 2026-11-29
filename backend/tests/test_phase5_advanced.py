@@ -29,6 +29,23 @@ class TestWebSocketStream:
             with client.websocket_connect("/ws/v1/stream?client_id=unauth-client"):
                 pass
 
+    def test_websocket_rejects_expired_token(self, client: TestClient):
+        from datetime import timedelta
+        from app.core.security.jwt import _create_token
+        expired = _create_token("999", timedelta(minutes=-10), token_type="access", extra_claims={"role": "CITIZEN"})
+        with pytest.raises(Exception):
+            with client.websocket_connect(f"/ws/v1/stream?client_id=expired-client&token={expired}"):
+                pass
+
+    def test_websocket_rejects_invalid_message_token(self, client: TestClient, citizen_token: str):
+        with client.websocket_connect(f"/ws/v1/stream?client_id=test-client-invalid-token&token={citizen_token}") as ws:
+            init_msg = ws.receive_json()
+            assert init_msg["event"] == "connection_established"
+            ws.send_json({"action": "ping", "token": "invalid_tampered_token_gibberish"})
+            msg = ws.receive_json()
+            assert msg["event"] == "error"
+            assert "Invalid token" in msg["message"]
+
 
 class TestWhatIfAnalysisEngine:
     def test_what_if_comparison_api(self, client: TestClient, commander_headers: dict):
@@ -161,3 +178,176 @@ class TestReportingAndAudits:
         assert res.status_code == 200
         assert "text/csv" in res.headers.get("content-type", "")
         assert "ID,Title,Disaster Type" in res.text
+
+
+class TestDecisionExecutionAtomic:
+    def test_overlapping_decision_executes_create_single_mission(self, client: TestClient, db: Session, commander_headers: dict):
+        """
+        Verify that two overlapping concurrent execute calls for the same approved decision
+        atomically transition status such that exactly ONE mission/assignment is created.
+        """
+        import threading
+        import uuid
+        from app.modules.ai.enums import DecisionStatus, DecisionType
+        from app.modules.ai.models import AIDecision
+        from app.modules.incident.enums import DisasterType, IncidentStatus, SeverityLevel
+        from app.modules.incident.models import Incident
+        from app.modules.resource.enums import TeamStatus, VehicleType
+        from app.modules.resource.models import RescueTeam, ResourceAssignment
+        from app.services.mission_service import MissionService
+
+        # 1. Setup Incident & RescueTeam
+        incident = Incident(
+            title="Atomic Dispatch Test Fire",
+            disaster_type=DisasterType.FIRE,
+            severity=SeverityLevel.HIGH,
+            status=IncidentStatus.ACTIVE,
+            latitude=28.6139,
+            longitude=77.2090,
+            reported_by=1,
+        )
+        team = RescueTeam(
+            team_name=f"Fire Squad {uuid.uuid4().hex[:6]}",
+            vehicle_type=VehicleType.FIRE_TRUCK,
+            members=5,
+            status=TeamStatus.AVAILABLE,
+            latitude=28.6140,
+            longitude=77.2091,
+        )
+        db.add_all([incident, team])
+        db.commit()
+        db.refresh(incident)
+        db.refresh(team)
+
+        # 2. Setup Approved AIDecision
+        decision = AIDecision(
+            decision_uuid=str(uuid.uuid4()),
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            incident_id=incident.id,
+            resource_id=team.id,
+            status=DecisionStatus.APPROVED.value,
+            priority="HIGH",
+            confidence=0.95,
+            score=0.90,
+            action={
+                "incident_id": incident.id,
+                "resource_id": team.id,
+                "recommended_notes": "Urgent multi-threaded dispatch test",
+            },
+        )
+        db.add(decision)
+        db.commit()
+        db.refresh(decision)
+
+        # 3. Two overlapping executes using threads with a barrier
+        barrier = threading.Barrier(2)
+        responses = []
+
+        def worker():
+            barrier.wait()
+            res = client.post(
+                f"/api/v1/ai/decisions/{decision.id}/execute",
+                headers=commander_headers,
+            )
+            responses.append(res)
+
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        # Both requests must complete successfully (200 OK)
+        assert len(responses) == 2
+        for r in responses:
+            assert r.status_code == 200, f"Unexpected response: {r.status_code} - {r.text}"
+
+        # 4. Verify in DB: exactly ONE assignment and ONE mission was created
+        db.expire_all()
+        assignments = db.query(ResourceAssignment).filter(ResourceAssignment.incident_id == incident.id).all()
+        assert len(assignments) == 1, f"Expected 1 assignment, got {len(assignments)}"
+
+        active_missions = MissionService.get_active_missions(db)
+        incident_missions = [m for m in active_missions if m["assignment_id"] == assignments[0].id]
+        assert len(incident_missions) == 1, f"Expected 1 mission, got {len(incident_missions)}"
+
+        # Final decision status must be EXECUTED
+        db.refresh(decision)
+        assert decision.status == DecisionStatus.EXECUTED.value
+
+    def test_execute_decision_rollback_on_assignment_failure(
+        self, client: TestClient, db: Session, commander_headers: dict
+    ):
+        """
+        Verify that execute_decision keeps status update and assignment creation in one
+        transaction: if create_assignment raises an exception, the transaction is rolled back,
+        leaving the decision in its previous APPROVED state (not EXECUTED).
+        """
+        import uuid
+        from unittest.mock import patch
+        from app.modules.incident.models import Incident, DisasterType, SeverityLevel, IncidentStatus
+        from app.modules.resource.models import RescueTeam, VehicleType, TeamStatus
+        from app.modules.ai.models import AIDecision
+        from app.modules.ai.enums import DecisionType, DecisionStatus
+        from app.services.assignment_service import AssignmentService
+
+        incident = Incident(
+            title="Rollback Test Fire",
+            disaster_type=DisasterType.FIRE,
+            severity=SeverityLevel.HIGH,
+            status=IncidentStatus.ACTIVE,
+            latitude=28.6139,
+            longitude=77.2090,
+            reported_by=1,
+        )
+        team = RescueTeam(
+            team_name=f"Rollback Squad {uuid.uuid4().hex[:6]}",
+            vehicle_type=VehicleType.FIRE_TRUCK,
+            members=4,
+            status=TeamStatus.AVAILABLE,
+            latitude=28.6140,
+            longitude=77.2091,
+        )
+        db.add_all([incident, team])
+        db.commit()
+        db.refresh(incident)
+        db.refresh(team)
+
+        decision = AIDecision(
+            decision_uuid=str(uuid.uuid4()),
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            incident_id=incident.id,
+            resource_id=team.id,
+            status=DecisionStatus.APPROVED.value,
+            priority="HIGH",
+            confidence=0.92,
+            score=0.88,
+            action={
+                "incident_id": incident.id,
+                "resource_id": team.id,
+                "recommended_notes": "Rollback verification mission",
+            },
+        )
+        db.add(decision)
+        db.commit()
+        db.refresh(decision)
+        dec_id = decision.id
+
+        # Mock AssignmentService.create_assignment to simulate an unrecoverable failure
+        with patch.object(
+            AssignmentService,
+            "create_assignment",
+            side_effect=RuntimeError("Simulated assignment service DB deadlock or failure"),
+        ):
+            res = client.post(
+                f"/api/v1/ai/decisions/{dec_id}/execute",
+                headers=commander_headers,
+            )
+            assert res.status_code in (400, 409, 500)
+
+        # Verify atomic rollback: decision status MUST remain APPROVED, not EXECUTED
+        reloaded_decision = db.query(AIDecision).filter(AIDecision.id == dec_id).first()
+        assert reloaded_decision is not None
+        assert reloaded_decision.status == DecisionStatus.APPROVED.value
+        assert reloaded_decision.executed_at is None

@@ -131,10 +131,12 @@ class PredictionService:
         twin = DigitalTwinEngine()
         weather_sev = 1.0
         wind_spd = 15.0
+        wind_dir = 45.0
         rain_mm = 0.0
         if twin and hasattr(twin, "weather") and twin.weather:
             w = twin.weather
             wind_spd = getattr(w, "wind_speed_kmh", 15.0) or 15.0
+            wind_dir = getattr(w, "wind_direction_degrees", 45.0) or 45.0
             rain_mm = getattr(w, "rainfall_mm", 0.0) or 0.0
             if getattr(w, "condition", "") in ["THUNDERSTORM", "HEAVY_RAIN", "STORM"]:
                 weather_sev = 1.5
@@ -161,6 +163,7 @@ class PredictionService:
         fire_forecasts = TimeHorizonForecaster.forecast_fire_spread(
             incidents=incidents,
             wind_speed_kmh=wind_spd,
+            wind_direction_degrees=wind_dir,
         )
         flood_forecasts = TimeHorizonForecaster.forecast_flood_risk(
             incidents=incidents,
@@ -269,10 +272,28 @@ class PredictionService:
         return TimeHorizonForecaster.forecast_disaster_risk(incidents)
 
     @classmethod
-    def get_fire_spread_forecast(cls, db: Session) -> list[FireSpreadForecastDTO]:
+    def get_fire_spread_forecast(
+        cls,
+        db: Session,
+        wind_direction_degrees: float | None = None,
+        wind_speed_kmh: float | None = None,
+    ) -> list[FireSpreadForecastDTO]:
         """Returns spatial fire spread zones."""
         incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
-        return TimeHorizonForecaster.forecast_fire_spread(incidents)
+        twin = DigitalTwinEngine()
+        if wind_speed_kmh is None:
+            wind_speed_kmh = 15.0
+            if twin and hasattr(twin, "weather") and twin.weather:
+                wind_speed_kmh = getattr(twin.weather, "wind_speed_kmh", 15.0) or 15.0
+        if wind_direction_degrees is None:
+            wind_direction_degrees = 45.0
+            if twin and hasattr(twin, "weather") and twin.weather:
+                wind_direction_degrees = getattr(twin.weather, "wind_direction_degrees", 45.0) or 45.0
+        return TimeHorizonForecaster.forecast_fire_spread(
+            incidents,
+            wind_speed_kmh=wind_speed_kmh,
+            wind_direction_degrees=wind_direction_degrees,
+        )
 
     @classmethod
     def get_flood_risk_forecast(cls, db: Session) -> list[FloodRiskForecastDTO]:
@@ -516,14 +537,24 @@ class PredictionService:
         recommended_actions: list[RLAction] = []
 
         if severity_val >= 3:
+            # Trivial incident guard: If casualties <= 2 and zero critical patients, dispatch single unit rather than multi-team taskforce
+            raw_cas = getattr(incident, "estimated_casualties", None)
+            raw_crit = getattr(incident, "critical_patients", None)
+            is_trivial = (
+                isinstance(raw_cas, (int, float))
+                and isinstance(raw_crit, (int, float))
+                and raw_cas <= 2
+                and raw_crit == 0
+            )
+            team_count = 1 if is_trivial else 2
             recommended_actions.append(
                 RLAction(
                     action_type="DISPATCH_TEAM",
                     priority=1,
                     confidence=0.95,
-                    parameters={"incident_id": request.incident_id, "count": 2},
+                    parameters={"incident_id": request.incident_id, "count": team_count},
                     rationale=(
-                        f"Incident severity is {incident.severity}. "
+                        f"Incident severity is {incident.severity} (dispatched {team_count} unit{'s' if team_count > 1 else ''}). "
                         "Immediate team dispatch is the highest-priority action."
                     ),
                 )
@@ -609,12 +640,48 @@ class PredictionService:
             "simulation_tick": request.simulation_tick,
         }
 
+        # Experimental opt-in: If caller explicitly requests policy="ppo", run trained PPO agent
+        policy_choice = getattr(request, "policy", "rule_based")
+        if policy_choice == "ppo":
+            from app.modules.ml_intelligence.rl_env import TrainedPPODispatchPolicy
+
+            ppo_state = {
+                "estimated_casualties": incident.estimated_casualties or 0,
+                "critical_patients": getattr(incident, "critical_patients", 0) or 0,
+                "affected_radius_meters": incident.affected_radius_meters or 100.0,
+                "disaster_type": incident.disaster_type,
+            }
+            ppo_result = TrainedPPODispatchPolicy.select_action(ppo_state)
+            recommended_actions.insert(
+                0,
+                RLAction(
+                    action_type=ppo_result["recommended_action"],
+                    priority=1,
+                    confidence=ppo_result.get("confidence", 0.90),
+                    parameters={
+                        "action_index": ppo_result["action_index"],
+                        "guard_triggered": ppo_result.get("guard_triggered"),
+                    },
+                    rationale=ppo_result.get("rationale", "PPO experimental dispatch recommendation."),
+                ),
+            )
+            policy_version = "ppo-experimental-v1"
+            ai_metadata = {
+                "type": "ppo_experimental",
+                "incident_severity": incident.severity,
+                "ppo_action": ppo_result,
+            }
+        else:
+            # Default operational policy: rule-based heuristic
+            policy_version = "heuristic-v1"
+            ai_metadata = {"type": "heuristic_rl", "incident_severity": incident.severity}
+
         return RLRecommendationResponse(
             incident_id=request.incident_id,
             state_vector=state_vector,
             recommended_actions=recommended_actions,
-            policy_version="heuristic-v1",
-            ai_metadata={"type": "heuristic_rl", "incident_severity": incident.severity},
+            policy_version=policy_version,
+            ai_metadata=ai_metadata,
         )
 
     # --- XAI Explainability (Existing & Maintained) -------------------------

@@ -1,4 +1,4 @@
-﻿"""Analytics Service Unit Tests."""
+"""Analytics Service Unit Tests."""
 
 
 from app.modules.analytics.schemas import (
@@ -116,3 +116,90 @@ class TestLegacySummary:
         result = AnalyticsService.get_emergency_summary(mock_db)
         assert isinstance(result, EmergencyAnalyticsSummary)
         assert result.system_health_score == 99.9
+
+
+class TestRealDBAnalytics:
+    def test_get_hospital_summary_and_resource_utilization_real_db(self, db):
+        from app.modules.analytics.repository import AnalyticsRepository
+        from app.modules.analytics.service import AnalyticsService
+        from app.modules.hospital.models import Hospital
+        from app.modules.resource.models import RescueTeam, Shelter
+
+        # Seed real DB entities
+        hosp = Hospital(
+            name="General Hospital Test",
+            total_beds=150,
+            available_beds=80,
+            icu_capacity=25,
+            available_icu=10,
+            oxygen_available=True,
+            blood_bank_available=True,
+            is_operational=True,
+            latitude=30.7333,
+            longitude=76.7794,
+        )
+        team = RescueTeam(
+            team_name="Alpha Fire Unit",
+            vehicle_type="FIRE_TRUCK",
+            members=4,
+            status="AVAILABLE",
+            latitude=30.7330,
+            longitude=76.7790,
+        )
+        shelter = Shelter(
+            name="Community Shelter Test",
+            capacity=200,
+            current_occupancy=45,
+            latitude=30.7340,
+            longitude=76.7800,
+        )
+        db.add_all([hosp, team, shelter])
+        db.flush()
+
+        repo = AnalyticsRepository(db)
+        summary = repo.get_hospital_summary()
+        assert summary["total"] >= 1
+        assert summary["total_beds"] >= 150
+        assert summary["total_icu_beds"] >= 25
+        assert summary["operational"] >= 1
+        assert summary["with_oxygen"] >= 1
+
+        report = AnalyticsService.get_resource_utilization_report(db)
+        assert isinstance(report, ResourceUtilizationReport)
+        assert report.hospitals.total_beds >= 150
+        assert report.hospitals.total_icu_beds >= 25
+        assert report.shelters.total_capacity >= 200
+        assert report.teams.total >= 1
+
+    def test_resource_utilization_endpoint_real_db(self, client, commander_headers, db):
+        from app.modules.hospital.models import Hospital
+
+        hosp = Hospital(
+            name="Emergency Care Center",
+            total_beds=200,
+            available_beds=120,
+            icu_capacity=30,
+            available_icu=15,
+            oxygen_available=True,
+            blood_bank_available=False,
+            is_operational=True,
+            latitude=30.7350,
+            longitude=76.7810,
+        )
+        db.add(hosp)
+        db.flush()
+
+        response = client.get(
+            "/api/v1/analytics/resources/utilization",
+            headers=commander_headers,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["success"] is True
+        data = body["data"]
+        assert "teams" in data
+        assert "shelters" in data
+        assert "hospitals" in data
+        assert data["hospitals"]["total_beds"] >= 200
+        assert data["hospitals"]["total_icu_beds"] >= 30
+

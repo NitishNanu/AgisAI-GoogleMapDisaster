@@ -68,6 +68,12 @@ class CommanderRAGAssistant:
 
     def _init_embedder(self) -> None:
         """Initialize sentence-transformers model if locally cached, else use token-vectorizer."""
+        from app.core.config.settings import settings
+        if settings.ENVIRONMENT in ("testing", "test"):
+            self._embedder = None
+            self._build_bow_index()
+            return
+
         try:
             from sentence_transformers import SentenceTransformer
             self._embedder = SentenceTransformer("all-MiniLM-L6-v2", local_files_only=True)

@@ -37,5 +37,6 @@ class AssignmentStatus(str, Enum):
     ON_SCENE = "ON_SCENE"
     OPERATIONAL = "OPERATIONAL"
     MEDEVAC = "MEDEVAC"
+    STAGED = "STAGED"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"

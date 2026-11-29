@@ -1,0 +1,95 @@
+{
+  "model_type": "TfidfVectorizer(ngram=(1,2), max_features=6000) + LogisticRegression(C=3.0, balanced)",
+  "classes": [
+    "FLOOD",
+    "FIRE",
+    "EARTHQUAKE",
+    "LANDSLIDE",
+    "CYCLONE",
+    "BUILDING_COLLAPSE",
+    "ROAD_ACCIDENT",
+    "INDUSTRIAL_ACCIDENT",
+    "OTHER"
+  ],
+  "is_synthetic": true,
+  "synthetic_data_declaration": "Training corpus of 2,880 samples generated via template slot-filling with Indian English/slang and typo injection. High held-out template accuracy reflects synthetic generation structure. Model also evaluated on 108 hand-written non-template realistic emergency sentences.",
+  "total_corpus_size": 2880,
+  "training_samples": 2305,
+  "heldout_test_samples": 575,
+  "train_template_count": 108,
+  "test_template_count": 27,
+  "heldout_test_metrics": {
+    "accuracy": 0.6922,
+    "macro_f1": 0.6756,
+    "weighted_f1": 0.7013,
+    "per_class_f1": {
+      "FLOOD": 0.4833,
+      "FIRE": 0.6429,
+      "EARTHQUAKE": 0.8205,
+      "LANDSLIDE": 0.6829,
+      "CYCLONE": 0.9064,
+      "BUILDING_COLLAPSE": 0.4789,
+      "ROAD_ACCIDENT": 0.7451,
+      "INDUSTRIAL_ACCIDENT": 0.7143,
+      "OTHER": 0.6066
+    }
+  },
+  "realistic_holdout_samples": 108,
+  "realistic_holdout_metrics": {
+    "accuracy": 0.8426,
+    "macro_f1": 0.8421,
+    "weighted_f1": 0.8421,
+    "per_class_f1": {
+      "FLOOD": 0.8182,
+      "FIRE": 0.75,
+      "EARTHQUAKE": 0.9167,
+      "LANDSLIDE": 0.8333,
+      "CYCLONE": 0.9167,
+      "BUILDING_COLLAPSE": 0.7857,
+      "ROAD_ACCIDENT": 0.8889,
+      "INDUSTRIAL_ACCIDENT": 0.8696,
+      "OTHER": 0.8
+    },
+    "mean_brier_score": 0.0385,
+    "brier_per_class": {
+      "BUILDING_COLLAPSE": 0.0504,
+      "CYCLONE": 0.0348,
+      "EARTHQUAKE": 0.0299,
+      "FIRE": 0.0463,
+      "FLOOD": 0.0423,
+      "INDUSTRIAL_ACCIDENT": 0.028,
+      "LANDSLIDE": 0.0435,
+      "OTHER": 0.0471,
+      "ROAD_ACCIDENT": 0.024
+    },
+    "threshold_analysis": {
+      "0.25": {
+        "passed_count": 99,
+        "coverage": 0.9167,
+        "precision_when_accepted": 0.8788
+      },
+      "0.35": {
+        "passed_count": 82,
+        "coverage": 0.7593,
+        "precision_when_accepted": 0.9146
+      },
+      "0.5": {
+        "passed_count": 58,
+        "coverage": 0.537,
+        "precision_when_accepted": 1.0
+      },
+      "0.65": {
+        "passed_count": 38,
+        "coverage": 0.3519,
+        "precision_when_accepted": 1.0
+      }
+    }
+  },
+  "recommended_confidence_threshold": 0.35,
+  "training_dependencies": {
+    "scikit-learn": "1.7.2",
+    "joblib": "1.6.0",
+    "numpy": "2.2.6"
+  },
+  "random_seed": 42
+}

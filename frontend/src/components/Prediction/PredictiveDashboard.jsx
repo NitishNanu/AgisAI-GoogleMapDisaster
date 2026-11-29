@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import predictionService from '../../services/predictionService';
 import wsManager from '../../services/websocketManager';
+import TreeSHAPBarChart from '../Common/TreeSHAPBarChart';
 
 /**
  * Custom Responsive SVG Line Chart for Casualty Horizon Projections.
@@ -169,7 +170,11 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
       }
     } catch (err) {
       console.error('Failed to fetch predictive dashboard:', err);
-      if (!data) setError('Predictive Intelligence engine currently unavailable.');
+      if (err?.response?.status === 401 || err?.status === 401) {
+        setError('Login required to access detailed predictive telemetry.');
+      } else if (!data) {
+        setError('Predictive Intelligence engine currently unavailable.');
+      }
     } finally {
       if (!isBackground) setLoading(false);
     }
@@ -316,18 +321,20 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
         <div className="pred-kpi-card warning">
           <div className="kpi-top">
             <span className="kpi-label">Hospitals at Risk</span>
-            <span className={`kpi-badge ${overloadedHospitals.length > 0 ? 'critical' : 'stable'}`}>
-              {overloadedHospitals.length > 0 ? 'SATURATION RISK' : 'CAPACITY OK'}
+            <span className={`kpi-badge ${hospitals.length === 0 ? 'stable' : overloadedHospitals.length > 0 ? 'critical' : 'stable'}`}>
+              {hospitals.length === 0 ? 'LOGIN REQUIRED' : overloadedHospitals.length > 0 ? 'SATURATION RISK' : 'CAPACITY OK'}
             </span>
           </div>
           <div className="kpi-value-row">
-            <span className="kpi-num">{overloadedHospitals.length}</span>
-            <span className="kpi-sub">of {hospitals.length} active facilities</span>
+            <span className="kpi-num">{hospitals.length === 0 ? '🔒' : overloadedHospitals.length}</span>
+            <span className="kpi-sub">
+              {hospitals.length === 0 ? 'Login to view ICU capacity' : `of ${hospitals.length} active facilities`}
+            </span>
           </div>
           <div className="kpi-bar-bg">
             <div
               className="kpi-bar-fill warning"
-              style={{ width: `${(overloadedHospitals.length / Math.max(1, hospitals.length)) * 100}%` }}
+              style={{ width: `${hospitals.length === 0 ? 0 : (overloadedHospitals.length / Math.max(1, hospitals.length)) * 100}%` }}
             />
           </div>
         </div>
@@ -336,17 +343,19 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
           <div className="kpi-top">
             <span className="kpi-label">Resource Shortages</span>
             <span className="kpi-badge deficit">
-              {criticalShortages.length > 0 ? `${criticalShortages.length} FLEETS SHORT` : 'BALANCED'}
+              {resources.length === 0 ? 'LOGIN REQUIRED' : criticalShortages.length > 0 ? `${criticalShortages.length} FLEETS SHORT` : 'BALANCED'}
             </span>
           </div>
           <div className="kpi-value-row">
-            <span className="kpi-num">{criticalShortages.length}</span>
-            <span className="kpi-sub">vehicle categories</span>
+            <span className="kpi-num">{resources.length === 0 ? '🔒' : criticalShortages.length}</span>
+            <span className="kpi-sub">
+              {resources.length === 0 ? 'Login to view fleet demand' : 'vehicle categories'}
+            </span>
           </div>
           <div className="kpi-bar-bg">
             <div
               className="kpi-bar-fill primary"
-              style={{ width: `${(criticalShortages.length / Math.max(1, resources.length)) * 100}%` }}
+              style={{ width: `${resources.length === 0 ? 0 : (criticalShortages.length / Math.max(1, resources.length)) * 100}%` }}
             />
           </div>
         </div>
@@ -385,59 +394,69 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
             </div>
 
             <div className="pred-hospital-list">
-              {hospitals.map((h) => {
-                const targetForecast =
-                  h.forecast.find((f) => f.horizon_minutes === selectedHorizon) || h.forecast[0];
-                const icuPct = targetForecast?.projected_icu_occupancy_percent ?? h.current_icu_occupancy_percent;
-                const bedPct = targetForecast?.projected_bed_occupancy_percent ?? h.current_bed_occupancy_percent;
-                const isOver = targetForecast?.is_overloaded || icuPct >= 100.0;
-
-                return (
-                  <div key={h.hospital_id} className={`pred-hosp-row ${isOver ? 'overload' : ''}`}>
-                    <div className="hosp-info">
-                      <div className="hosp-name-row">
-                        <span className="hosp-name">{h.name}</span>
-                        <span className={`hosp-status-tag ${targetForecast?.status?.toLowerCase() || 'normal'}`}>
-                          {targetForecast?.status || 'NORMAL'}
-                        </span>
-                      </div>
-                      {h.expected_overload_minutes && (
-                        <span className="hosp-overload-alert">
-                          ⚠️ Projected ICU saturation in ~{Math.round(h.expected_overload_minutes)} min
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="hosp-gauges">
-                      <div className="gauge-item">
-                        <div className="gauge-label">
-                          <span>ICU Load</span>
-                          <span className={icuPct >= 90 ? 'text-danger font-bold' : ''}>{icuPct}%</span>
-                        </div>
-                        <div className="gauge-track">
-                          <div
-                            className={`gauge-fill ${icuPct >= 100 ? 'overload' : icuPct >= 90 ? 'critical' : icuPct >= 75 ? 'warning' : 'normal'}`}
-                            style={{ width: `${Math.min(100, icuPct)}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="gauge-item">
-                        <div className="gauge-label">
-                          <span>General Beds</span>
-                          <span>{bedPct}%</span>
-                        </div>
-                        <div className="gauge-track">
-                          <div
-                            className={`gauge-fill ${bedPct >= 90 ? 'critical' : 'normal'}`}
-                            style={{ width: `${Math.min(100, bedPct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
+              {hospitals.length === 0 ? (
+                <div className="pred-login-required" data-testid="hospitals-login-required" style={{ padding: "28px 16px", textAlign: "center", color: "var(--text-muted, #94a3b8)" }}>
+                  <div style={{ fontSize: "2rem", marginBottom: "8px" }}>🔒</div>
+                  <div style={{ fontWeight: 600, color: "var(--text-primary, #f8fafc)", marginBottom: "4px" }}>Authentication Required</div>
+                  <div style={{ fontSize: "0.85rem", maxWidth: "360px", margin: "0 auto" }}>
+                    Hospital ER & ICU bed telemetry is restricted to authenticated emergency personnel. Please sign in to view facility saturation forecasts.
                   </div>
-                );
-              })}
+                </div>
+              ) : (
+                hospitals.map((h) => {
+                  const targetForecast =
+                    h.forecast.find((f) => f.horizon_minutes === selectedHorizon) || h.forecast[0];
+                  const icuPct = targetForecast?.projected_icu_occupancy_percent ?? h.current_icu_occupancy_percent;
+                  const bedPct = targetForecast?.projected_bed_occupancy_percent ?? h.current_bed_occupancy_percent;
+                  const isOver = targetForecast?.is_overloaded || icuPct >= 100.0;
+
+                  return (
+                    <div key={h.hospital_id} className={`pred-hosp-row ${isOver ? 'overload' : ''}`}>
+                      <div className="hosp-info">
+                        <div className="hosp-name-row">
+                          <span className="hosp-name">{h.name}</span>
+                          <span className={`hosp-status-tag ${targetForecast?.status?.toLowerCase() || 'normal'}`}>
+                            {targetForecast?.status || 'NORMAL'}
+                          </span>
+                        </div>
+                        {h.expected_overload_minutes && (
+                          <span className="hosp-overload-alert">
+                            ⚠️ Projected ICU saturation in ~{Math.round(h.expected_overload_minutes)} min
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="hosp-gauges">
+                        <div className="gauge-item">
+                          <div className="gauge-label">
+                            <span>ICU Load</span>
+                            <span className={icuPct >= 90 ? 'text-danger font-bold' : ''}>{icuPct}%</span>
+                          </div>
+                          <div className="gauge-track">
+                            <div
+                              className={`gauge-fill ${icuPct >= 100 ? 'overload' : icuPct >= 90 ? 'critical' : icuPct >= 75 ? 'warning' : 'normal'}`}
+                              style={{ width: `${Math.min(100, icuPct)}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="gauge-item">
+                          <div className="gauge-label">
+                            <span>General Beds</span>
+                            <span>{bedPct}%</span>
+                          </div>
+                          <div className="gauge-track">
+                            <div
+                              className={`gauge-fill ${bedPct >= 90 ? 'critical' : 'normal'}`}
+                              style={{ width: `${Math.min(100, bedPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -454,41 +473,51 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
             </div>
 
             <div className="pred-resource-grid">
-              {resources.map((r) => {
-                const targetDemand =
-                  r.forecast.find((f) => f.horizon_minutes === selectedHorizon) || r.forecast[0];
-                const shortage = targetDemand?.projected_shortage || 0;
-                const req = targetDemand?.required_count || 0;
-
-                return (
-                  <div key={r.resource_type} className={`pred-res-card ${shortage > 0 ? 'shortage' : ''}`}>
-                    <div className="res-header">
-                      <span className="res-name">{r.resource_type.replace('_', ' ')}</span>
-                      {shortage > 0 ? (
-                        <span className="res-shortage-badge">-{shortage} SHORT</span>
-                      ) : (
-                        <span className="res-ok-badge">ADEQUATE</span>
-                      )}
-                    </div>
-                    <div className="res-metrics">
-                      <div className="res-metric-item">
-                        <span className="m-label">Available:</span>
-                        <span className="m-val">{r.current_available}</span>
-                      </div>
-                      <div className="res-metric-item">
-                        <span className="m-label">Required:</span>
-                        <span className="m-val highlight">{req}</span>
-                      </div>
-                    </div>
-                    <div className="res-bar-bg">
-                      <div
-                        className={`res-bar-fill ${shortage > 0 ? 'danger' : 'normal'}`}
-                        style={{ width: `${Math.min(100, (r.current_available / Math.max(1, req)) * 100)}%` }}
-                      />
-                    </div>
+              {resources.length === 0 ? (
+                <div className="pred-login-required" data-testid="resources-login-required" style={{ padding: "28px 16px", textAlign: "center", color: "var(--text-muted, #94a3b8)", gridColumn: "1 / -1" }}>
+                  <div style={{ fontSize: "2rem", marginBottom: "8px" }}>🔒</div>
+                  <div style={{ fontWeight: 600, color: "var(--text-primary, #f8fafc)", marginBottom: "4px" }}>Authentication Required</div>
+                  <div style={{ fontSize: "0.85rem", maxWidth: "360px", margin: "0 auto" }}>
+                    Fleet demand and critical resource shortfall analysis requires an authenticated commander or dispatcher session. Please sign in to view resource forecasts.
                   </div>
-                );
-              })}
+                </div>
+              ) : (
+                resources.map((r) => {
+                  const targetDemand =
+                    r.forecast.find((f) => f.horizon_minutes === selectedHorizon) || r.forecast[0];
+                  const shortage = targetDemand?.projected_shortage || 0;
+                  const req = targetDemand?.required_count || 0;
+
+                  return (
+                    <div key={r.resource_type} className={`pred-res-card ${shortage > 0 ? 'shortage' : ''}`}>
+                      <div className="res-header">
+                        <span className="res-name">{r.resource_type.replace('_', ' ')}</span>
+                        {shortage > 0 ? (
+                          <span className="res-shortage-badge">-{shortage} SHORT</span>
+                        ) : (
+                          <span className="res-ok-badge">ADEQUATE</span>
+                        )}
+                      </div>
+                      <div className="res-metrics">
+                        <div className="res-metric-item">
+                          <span className="m-label">Available:</span>
+                          <span className="m-val">{r.current_available}</span>
+                        </div>
+                        <div className="res-metric-item">
+                          <span className="m-label">Required:</span>
+                          <span className="m-val highlight">{req}</span>
+                        </div>
+                      </div>
+                      <div className="res-bar-bg">
+                        <div
+                          className={`res-bar-fill ${shortage > 0 ? 'danger' : 'normal'}`}
+                          style={{ width: `${Math.min(100, (r.current_available / Math.max(1, req)) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -551,6 +580,14 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
                 })
               )}
             </div>
+          </div>
+
+          {/* TreeSHAP Feature Attributions Card (XGBoost Severity Model) */}
+          <div className="pred-panel treeshap-panel" style={{ marginTop: '16px' }}>
+            <TreeSHAPBarChart
+              explanation={data?.severity_explanation || data?.disaster_risk?.[0]?.severity_explanation}
+              title="TreeSHAP feature contributions (XGBoost severity model, synthetic training data)"
+            />
           </div>
         </div>
       </div>

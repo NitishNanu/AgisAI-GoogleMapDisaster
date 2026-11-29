@@ -6,48 +6,20 @@
 import React, { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 
-const DEMO_PERSONAS = [
+const demoEmail = import.meta.env.VITE_DEMO_EMAIL || "";
+const demoPassword = import.meta.env.VITE_DEMO_PASSWORD || "";
+const showDemoAutofill = Boolean(import.meta.env.DEV && demoEmail && demoPassword);
+
+const DEMO_PERSONAS = showDemoAutofill ? [
     {
-        name: "Commander Alpha",
-        email: "commander@aegis.local",
-        password: "Password123!",
-        role: "COMMANDER",
-        desc: "Tactical incident management & smart dispatch authority",
-        icon: "🎖️"
-    },
-    {
-        name: "Dispatcher Dave",
-        email: "dispatcher@aegis.local",
-        password: "Password123!",
-        role: "DISPATCHER",
-        desc: "Fleet allocation & mission assignment coordination",
-        icon: "📡"
-    },
-    {
-        name: "Medic Mary",
-        email: "medic@aegis.local",
-        password: "Password123!",
-        role: "MEDIC",
-        desc: "First responder mission execution & arrival tracking",
-        icon: "🚑"
-    },
-    {
-        name: "Nitish (Admin)",
-        email: "nitrexo19@gmail.com",
-        password: "kumar19##Nitish",
+        name: "Admin User",
+        email: demoEmail,
+        password: demoPassword,
         role: "ADMIN",
         desc: "Complete platform control, user management & system settings",
         icon: "🛡️"
-    },
-    {
-        name: "Citizen John",
-        email: "citizen@aegis.local",
-        password: "Password123!",
-        role: "CITIZEN",
-        desc: "Public incident reporting & shelter evacuation viewer",
-        icon: "👤"
     }
-];
+] : [];
 
 export function AuthModal({ isOpen, onClose }) {
     const { login, register } = useAuth();
@@ -135,7 +107,7 @@ export function AuthModal({ isOpen, onClose }) {
                 </div>
 
                 {/* QUICK DEMO PERSONAS */}
-                {mode === "LOGIN" && (
+                {mode === "LOGIN" && showDemoAutofill && DEMO_PERSONAS.length > 0 && (
                     <div className="quick-personas-section">
                         <div className="section-label">⚡ Quick Demo Clearance (1-Click Login):</div>
                         <div className="personas-grid">

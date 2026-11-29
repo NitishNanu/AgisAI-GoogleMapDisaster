@@ -4,6 +4,17 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import DecisionReviewPanel from '../components/AIDecisions/DecisionReviewPanel';
 import { aiDecisionService } from '../services/aiDecisionService';
 
+const mockUser = { role: 'COMMANDER' };
+
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: mockUser,
+    token: 'test-token',
+    hasRole: (roles) => roles.includes(mockUser.role),
+    isAuthenticated: true,
+  }),
+}));
+
 vi.mock('../services/aiDecisionService', () => ({
   aiDecisionService: {
     listDecisions: vi.fn(),
@@ -108,6 +119,191 @@ describe('DecisionReviewPanel Component', () => {
     await waitFor(() => {
       expect(screen.queryByText(/PostgreSQL connection failed/i)).not.toBeInTheDocument();
       expect(screen.getByText(/No AI Decisions Pending/i)).toBeInTheDocument();
+    });
+  });
+
+  describe('Role-based access guards (ADMIN, COMMANDER, DISPATCHER, RESPONDER, CITIZEN)', () => {
+    const sampleDecisions = [
+      {
+        id: 201,
+        decision_uuid: 'dec-review-201',
+        status: 'REVIEW_REQUIRED',
+        priority: 'HIGH',
+        decision_type: 'RESOURCE_ALLOCATION',
+        confidence: 0.92,
+        score: 0.85,
+        action: { directive: 'Deploy 2 engines' },
+        reasoning: ['Structure fire imminent'],
+      },
+      {
+        id: 202,
+        decision_uuid: 'dec-exec-202',
+        status: 'APPROVED',
+        priority: 'CRITICAL',
+        decision_type: 'EVACUATION_ROUTING',
+        confidence: 0.96,
+        score: 0.90,
+        action: { directive: 'Evacuate Sector 9' },
+        reasoning: ['Flash flood warning active'],
+      },
+    ];
+
+    it('role DISPATCHER: cannot review (shows clearance warning) but can execute approved decisions', async () => {
+      mockUser.role = 'DISPATCHER';
+      aiDecisionService.listDecisions.mockResolvedValueOnce({
+        data: { items: sampleDecisions, total: 2 },
+      });
+
+      render(<DecisionReviewPanel />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+      });
+
+      // Cannot review: review buttons hidden, warning visible
+      expect(screen.queryByRole('button', { name: /Approve & Dispatch/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /✕ Reject/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/Commander clearance required to review/i)).toBeInTheDocument();
+
+      // Can execute approved decision
+      expect(screen.getByRole('button', { name: /🚀 Execute Mission/i })).toBeInTheDocument();
+    });
+
+    it('role COMMANDER: can review (shows approve & reject buttons) and can execute approved decisions', async () => {
+      mockUser.role = 'COMMANDER';
+      aiDecisionService.listDecisions.mockResolvedValueOnce({
+        data: { items: sampleDecisions, total: 2 },
+      });
+
+      render(<DecisionReviewPanel />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+      });
+
+      // Can review
+      expect(screen.getByRole('button', { name: /Approve & Dispatch/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /✕ Reject/i })).toBeInTheDocument();
+      expect(screen.queryByText(/Commander clearance required to review/i)).not.toBeInTheDocument();
+
+      // Can execute
+      expect(screen.getByRole('button', { name: /🚀 Execute Mission/i })).toBeInTheDocument();
+    });
+
+    it('role ADMIN: can review (shows approve & reject buttons) and can execute approved decisions', async () => {
+      mockUser.role = 'ADMIN';
+      aiDecisionService.listDecisions.mockResolvedValueOnce({
+        data: { items: sampleDecisions, total: 2 },
+      });
+
+      render(<DecisionReviewPanel />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+      });
+
+      // Can review
+      expect(screen.getByRole('button', { name: /Approve & Dispatch/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /✕ Reject/i })).toBeInTheDocument();
+
+      // Can execute
+      expect(screen.getByRole('button', { name: /🚀 Execute Mission/i })).toBeInTheDocument();
+    });
+
+    it('role RESPONDER: cannot review (shows clearance warning) and cannot execute approved decisions', async () => {
+      mockUser.role = 'RESPONDER';
+      aiDecisionService.listDecisions.mockResolvedValueOnce({
+        data: { items: sampleDecisions, total: 2 },
+      });
+
+      render(<DecisionReviewPanel />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+      });
+
+      // Cannot review
+      expect(screen.queryByRole('button', { name: /Approve & Dispatch/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /✕ Reject/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/Commander clearance required to review/i)).toBeInTheDocument();
+
+      // Cannot execute
+      expect(screen.queryByRole('button', { name: /🚀 Execute Mission/i })).not.toBeInTheDocument();
+    });
+
+    it('role CITIZEN: cannot review (shows clearance warning) and cannot execute approved decisions', async () => {
+      mockUser.role = 'CITIZEN';
+      aiDecisionService.listDecisions.mockResolvedValueOnce({
+        data: { items: sampleDecisions, total: 2 },
+      });
+
+      render(<DecisionReviewPanel />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+      });
+
+      // Cannot review
+      expect(screen.queryByRole('button', { name: /Approve & Dispatch/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /✕ Reject/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/Commander clearance required to review/i)).toBeInTheDocument();
+
+      // Cannot execute
+      expect(screen.queryByRole('button', { name: /🚀 Execute Mission/i })).not.toBeInTheDocument();
+    });
+
+    it('every button shown for a role maps to an endpoint that role can call', async () => {
+      const roleEndpointPermissions = {
+        ADMIN: ['/generate', '/approve', '/reject', '/modify', '/execute'],
+        COMMANDER: ['/generate', '/approve', '/reject', '/modify', '/execute'],
+        DISPATCHER: ['/generate', '/execute'],
+        RESPONDER: [],
+        CITIZEN: [],
+      };
+
+      for (const [role, allowedEndpoints] of Object.entries(roleEndpointPermissions)) {
+        mockUser.role = role;
+        aiDecisionService.listDecisions.mockResolvedValueOnce({
+          data: { items: sampleDecisions, total: 2 },
+        });
+
+        const { unmount } = render(<DecisionReviewPanel />);
+
+        await waitFor(() => {
+          expect(screen.getByText(/Deploy 2 engines/i)).toBeInTheDocument();
+        });
+
+        const hasGenerateBtn = Boolean(screen.queryByRole('button', { name: /Generate Decisions/i }));
+        const hasApproveBtn = Boolean(screen.queryByRole('button', { name: /Approve & Dispatch/i }));
+        const hasRejectBtn = Boolean(screen.queryByRole('button', { name: /✕ Reject/i }));
+        const hasExecuteBtn = Boolean(screen.queryByRole('button', { name: /🚀 Execute Mission/i }));
+
+        if (hasGenerateBtn) {
+          expect(allowedEndpoints).toContain('/generate');
+        } else {
+          expect(allowedEndpoints).not.toContain('/generate');
+        }
+
+        if (hasApproveBtn) {
+          expect(allowedEndpoints).toContain('/approve');
+        } else {
+          expect(allowedEndpoints).not.toContain('/approve');
+        }
+
+        if (hasRejectBtn) {
+          expect(allowedEndpoints).toContain('/reject');
+        } else {
+          expect(allowedEndpoints).not.toContain('/reject');
+        }
+
+        if (hasExecuteBtn) {
+          expect(allowedEndpoints).toContain('/execute');
+        } else {
+          expect(allowedEndpoints).not.toContain('/execute');
+        }
+
+        unmount();
+      }
     });
   });
 });

@@ -70,7 +70,12 @@ class WeatherCondition(BaseModel):
     condition: str = Field(default="CLEAR", description="CLEAR | RAIN | STORM | FOG")
     temperature_celsius: float = Field(default=22.0, description="Ambient temperature")
     wind_speed_kmh: float = Field(default=10.0, ge=0, description="Wind speed in km/h")
-    wind_direction_degrees: float = Field(default=180.0, ge=0, le=360)
+    wind_direction_degrees: float = Field(
+        default=180.0,
+        ge=0.0,
+        le=360.0,
+        description="Meteorological wind direction in degrees (direction FROM which wind blows: 0=North, 90=East, 180=South, 270=West). Fire spreads downwind toward (wind_from + 180) % 360.",
+    )
     visibility_km: float = Field(default=10.0, ge=0)
     humidity_percent: float = Field(default=60.0, ge=0, le=100)
 

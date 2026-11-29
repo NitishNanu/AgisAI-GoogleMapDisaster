@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import structlog
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.modules.ai.decision_engine.engine import DecisionEngine
@@ -363,9 +364,37 @@ class AIDecisionService:
                 DecisionStatus.EXECUTED.value,
             )
 
+        # Atomic status transition check to eliminate concurrent double-execution race conditions
+        decision_id = decision.id
+        savepoint = db.begin_nested()
+        now = datetime.now(timezone.utc)
+        stmt = (
+            update(AIDecision)
+            .where(
+                AIDecision.id == decision_id,
+                AIDecision.status.in_([DecisionStatus.APPROVED.value, DecisionStatus.MODIFIED.value]),
+            )
+            .values(
+                status=DecisionStatus.EXECUTED.value,
+                executed_at=now,
+            )
+        )
+        res = db.execute(stmt)
+        if hasattr(res, "rowcount") and res.rowcount == 0:
+            savepoint.rollback()
+            db.refresh(decision)
+            if decision.status == DecisionStatus.EXECUTED.value:
+                return AIDecisionResponse.model_validate(decision)
+            raise DecisionStateTransitionException(
+                f"{decision.status} (must be APPROVED or MODIFIED first)",
+                DecisionStatus.EXECUTED.value,
+            )
+
         if decision.decision_type != DecisionType.DISPATCH_RESOURCE.value:
             decision.status = DecisionStatus.EXECUTED.value
-            decision.executed_at = datetime.now(timezone.utc)
+            decision.executed_at = now
+            if savepoint.is_active:
+                savepoint.commit()
             db.commit()
             db.refresh(decision)
             return AIDecisionResponse.model_validate(decision)
@@ -375,6 +404,10 @@ class AIDecisionService:
         resource_id = action.get("resource_id") or decision.resource_id
 
         if not incident_id or not resource_id:
+            if savepoint.is_active:
+                savepoint.rollback()
+            else:
+                db.rollback()
             raise DecisionExecutionException(
                 "Missing incident_id or resource_id in decision action."
             )
@@ -384,7 +417,7 @@ class AIDecisionService:
             rec_notes = action.get("recommended_notes", "")
             dispatch_notes = f"[AI Decision {d_uuid_short}] {rec_notes}"
 
-            # Dispatch using existing transaction-safe AssignmentService
+            # Dispatch using existing transaction-safe AssignmentService within same atomic transaction
             assignment = AssignmentService.create_assignment(
                 db=db,
                 incident_id=incident_id,
@@ -399,6 +432,8 @@ class AIDecisionService:
             now = datetime.now(timezone.utc)
             decision.status = DecisionStatus.EXECUTED.value
             decision.executed_at = now
+            if savepoint.is_active:
+                savepoint.commit()
             db.commit()
             db.refresh(decision)
 
@@ -425,8 +460,12 @@ class AIDecisionService:
             return resp_dto
 
         except Exception as e:
-            logger.error("decision_execution_failed", decision_id=decision.id, error=str(e))
-            await AIDecisionEventPublisher.publish_decision_failed(decision.id, str(e))
+            if savepoint.is_active:
+                savepoint.rollback()
+            else:
+                db.rollback()
+            logger.error("decision_execution_failed", decision_id=decision_id, error=str(e))
+            await AIDecisionEventPublisher.publish_decision_failed(decision_id, str(e))
             raise DecisionExecutionException(str(e)) from e
 
     async def get_explanation(

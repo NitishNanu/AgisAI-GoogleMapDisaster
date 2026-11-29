@@ -1,9 +1,10 @@
 """
 AegisAI Audit Module — REST API Router.
 
-Exposes endpoints for querying the system audit trail.
+Exposes endpoints for querying the system audit trail and verifying hash chain integrity.
 """
 
+from typing import Any
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -44,8 +45,26 @@ def get_audit_logs(
             "entity_id": r.entity_id,
             "ip_address": r.ip_address,
             "details": r.details,
+            "prev_hash": r.prev_hash,
+            "entry_hash": r.entry_hash,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
         for r in records
     ]
     return ApiResponse.ok(data=data, message=f"Retrieved {len(data)} audit log record(s).")
+
+
+@router.get("/verify", response_model=ApiResponse[dict[str, Any]])
+def verify_audit_chain(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN"])),
+) -> ApiResponse[dict[str, Any]]:
+    """
+    Verifies cryptographic SHA-256 hash chain across all audit log records.
+    Returns chain validity status, total verified records, and pinpointed failure if tampered.
+    """
+    verification_result = AuditService.verify_chain(db=db)
+    return ApiResponse.ok(
+        data=verification_result,
+        message="Cryptographic audit chain verification completed.",
+    )

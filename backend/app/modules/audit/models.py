@@ -17,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -42,6 +43,8 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     ip_address: Mapped[str | None] = mapped_column(String(50), nullable=True)
     details: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -52,4 +55,11 @@ class AuditLog(Base):
     __table_args__ = (
         Index("ix_audit_logs_action_created", "action", "created_at"),
         Index("ix_audit_logs_entity", "entity_type", "entity_id"),
+        Index(
+            "uq_audit_logs_prev_hash",
+            "prev_hash",
+            unique=True,
+            postgresql_where=text("prev_hash IS NOT NULL"),
+            sqlite_where=text("prev_hash IS NOT NULL"),
+        ),
     )

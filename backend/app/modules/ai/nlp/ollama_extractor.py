@@ -91,6 +91,9 @@ class OllamaDisasterExtractor:
         return {
             "source": "DETERMINISTIC_NLP_FALLBACK",
             "data": fallback_data.model_dump(),
+            "confidence": cls_result["confidence"],
+            "is_low_confidence": cls_result.get("is_low_confidence", False),
+            "model_metadata": cls_result.get("model_metadata", {}),
             "status": "VALIDATED",
         }
 

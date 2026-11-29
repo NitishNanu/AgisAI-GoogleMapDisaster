@@ -1,0 +1,30 @@
+# AegisAI NLP User Holdout Evaluation Dataset
+# INSTRUCTIONS FOR OPERATOR:
+# -------------------------------------------------------------
+# Add 30 to 50 real-world, unconstrained emergency reports, 911/112 transcripts,
+# or citizen social media messages to evaluate the NLP classifier independently.
+#
+# Format: Put text in quotes if it contains commas, followed by a comma and the class label:
+#   "<emergency message text>",<LABEL>
+#
+# Allowed labels (case-sensitive, must be one of the following 9 classes):
+#   - FLOOD
+#   - FIRE
+#   - EARTHQUAKE
+#   - LANDSLIDE
+#   - CYCLONE
+#   - BUILDING_COLLAPSE
+#   - ROAD_ACCIDENT
+#   - INDUSTRIAL_ACCIDENT
+#   - OTHER
+#
+# Examples:
+#   "Water has breached the main canal and reached waist height in Sector 4",FLOOD
+#   "Massive commercial warehouse on fire with toxic black smoke rising",FIRE
+#   "Three-story building collapsed after tremor, people trapped in debris",BUILDING_COLLAPSE
+#   "Tanker carrying liquid chlorine overturned on the bypass highway",INDUSTRIAL_ACCIDENT
+#
+# Once rows are added, run the evaluation script:
+#   python scripts/evaluate_user_holdout.py
+# -------------------------------------------------------------
+text,label

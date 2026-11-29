@@ -167,6 +167,7 @@ async def route_to_rescue_team(
     disaster_id: int,
     team_id: int,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
 ) -> ApiResponse[dict]:
     incident = db.query(Incident).filter(Incident.id == disaster_id).first()
     if incident is None:
@@ -176,12 +177,33 @@ async def route_to_rescue_team(
     if team is None:
         raise EntityNotFoundException("RescueTeam", team_id)
 
-    # Route from team location to disaster location
-    route = await OSRMService.get_route(
+    # Route from team location to disaster location with hazard and road-block avoidance
+    hazards = []
+    if incident.latitude and incident.longitude:
+        hazards.append({
+            "id": incident.id,
+            "title": incident.title,
+            "latitude": incident.latitude,
+            "longitude": incident.longitude,
+            "radius_meters": incident.affected_radius_meters or 800.0,
+            "severity": str(incident.severity),
+        })
+
+    # Pull active digital twin simulation blocked roads if engine running
+    blocked_roads = []
+    try:
+        from app.modules.simulation.engine import engine as sim_engine
+        blocked_roads = [r for r in sim_engine.roads if getattr(r, "is_blocked", False)]
+    except Exception:
+        pass
+
+    route = await OSRMService.get_hazard_aware_route(
         start_lat=team.latitude,
         start_lon=team.longitude,
         end_lat=incident.latitude,
         end_lon=incident.longitude,
+        hazards=hazards,
+        blocked_roads=blocked_roads,
     )
 
     return ApiResponse.ok(
@@ -191,6 +213,13 @@ async def route_to_rescue_team(
             "distance_km": route.get("distance_km"),
             "duration_minutes": route.get("duration_minutes"),
             "geometry": route.get("geometry"),
+            "route_status": route.get("route_status", "clear"),
+            "avoided_hazards": route.get("avoided_hazards", []),
+            "extra_distance_m": route.get("extra_distance_m", 0.0),
+            "extra_eta_s": route.get("extra_eta_s", 0.0),
+            "blocked_road_count": route.get("blocked_road_count", 0),
+            "original_route_geometry": route.get("original_route_geometry"),
+            "rejected_candidates": route.get("rejected_candidates", []),
         },
         message="Route calculated successfully.",
     )
@@ -242,4 +271,18 @@ def nearby_shelters(
         data={"count": len(shelters), "radius_km": radius_km, "shelters": shelters},
         message=f"Found {len(shelters)} shelters within {radius_km} km.",
     )
+
+
+@router.get(
+    "/{disaster_id}/report.pdf",
+    summary="Export ICS Incident Action Plan PDF (Disasters Alias)",
+)
+def export_disaster_pdf(
+    disaster_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+):
+    from app.modules.incident.router import export_incident_pdf
+    return export_incident_pdf(incident_id=disaster_id, db=db, current_user=current_user)
+
 

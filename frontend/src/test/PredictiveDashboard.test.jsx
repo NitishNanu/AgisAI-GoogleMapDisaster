@@ -116,4 +116,40 @@ describe('PredictiveDashboard Component', () => {
     expect(btn15).toHaveClass('active');
     expect(screen.getByText('Focus Horizon: +15m')).toBeInTheDocument();
   });
+
+  it('renders login-required banner for hospitals when unauthenticated', async () => {
+    const unauthData = {
+      data: {
+        ...mockDashboardData.data,
+        hospitals: [], // stripped when unauthenticated
+      },
+    };
+    predictionService.getPredictiveDashboard.mockResolvedValueOnce(unauthData);
+
+    render(<PredictiveDashboard simulationId="sim-123" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hospitals-login-required')).toBeInTheDocument();
+      expect(screen.getByText(/Hospital ER & ICU bed telemetry is restricted/i)).toBeInTheDocument();
+      expect(screen.getByText(/Login to view ICU capacity/i)).toBeInTheDocument();
+    });
+  });
+
+  it('renders login-required banner for resources when unauthenticated', async () => {
+    const unauthData = {
+      data: {
+        ...mockDashboardData.data,
+        resources: [], // stripped when unauthenticated
+      },
+    };
+    predictionService.getPredictiveDashboard.mockResolvedValueOnce(unauthData);
+
+    render(<PredictiveDashboard simulationId="sim-123" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('resources-login-required')).toBeInTheDocument();
+      expect(screen.getByText(/Fleet demand and critical resource shortfall analysis requires/i)).toBeInTheDocument();
+      expect(screen.getByText(/Login to view fleet demand/i)).toBeInTheDocument();
+    });
+  });
 });

@@ -81,14 +81,17 @@ async def websocket_stream_endpoint(
         while True:
             data = await websocket.receive_json()
             action = data.get("action")
-            # Verify token on every payload
+            # Validate per-message token only if supplied; otherwise fall back to connection user_payload
             payload_token = data.get("token")
-            payload = _validate_ws_token(payload_token)
-            if not payload:
-                await ws_manager.send_personal_message(
-                    assigned_client_id, {"event": "error", "message": "Invalid token on payload"}
-                )
-                continue
+            if payload_token:
+                payload = _validate_ws_token(payload_token)
+                if not payload:
+                    await ws_manager.send_personal_message(
+                        assigned_client_id, {"event": "error", "message": "Invalid token on payload"}
+                    )
+                    continue
+            else:
+                payload = user_payload
 
             current_role = payload.get("role", "CITIZEN")
 

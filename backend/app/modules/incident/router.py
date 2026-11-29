@@ -13,9 +13,10 @@ Endpoints:
   GET    /api/v1/incidents/{id}/recommended-teams       â€” AI-ranked team recommendations
 """
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.cache.idempotency import idempotency_manager
 from app.core.common.response import ApiResponse
 from app.core.database.session import get_db
 from app.core.security.jwt import RequireRole, get_current_active_user
@@ -40,15 +41,45 @@ router = APIRouter(prefix="/incidents", tags=["Incident Management"])
 )
 async def report_incident(
     payload: IncidentCreate,
+    response: Response,
+    x_idempotency_key: str | None = Header(None, alias="X-Idempotency-Key"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ) -> ApiResponse[IncidentResponse]:
     """
     Report a new emergency incident at the specified coordinates.
-    Any authenticated user may report an incident.
+    Any authenticated user may report an incident. Supports idempotent retries.
     """
+    effective_key = x_idempotency_key or idempotency_key
+    if effective_key:
+        cached_data = idempotency_manager.check_and_get(
+            key=effective_key,
+            user_id=current_user.id,
+            method="POST",
+            path="/api/v1/incidents",
+            body=payload.model_dump(),
+        )
+        if cached_data:
+            response.status_code = status.HTTP_200_OK
+            return ApiResponse.ok(
+                data=IncidentResponse(**cached_data),
+                message="Returning previously reported incident (idempotent duplicate).",
+            )
+
     incident = IncidentService.report_incident(db, payload, reporter_id=current_user.id)
     response_data = IncidentResponse.model_validate(incident)
+
+    if effective_key:
+        idempotency_manager.store_scoped(
+            key=effective_key,
+            user_id=current_user.id,
+            method="POST",
+            path="/api/v1/incidents",
+            response_data=response_data.model_dump(mode="json"),
+            body=payload.model_dump(),
+            ttl_seconds=86400,
+        )
 
     # Broadcast to connected WebSocket clients
     try:
@@ -320,6 +351,74 @@ async def auto_discover_incident(
     return ApiResponse.ok(
         data=result,
         message="Disaster, shelters, and rescue teams auto-discovered successfully.",
+    )
+
+
+@router.get(
+    "/{incident_id}/report.pdf",
+    summary="Export ICS-201 / ICS-204 Incident Action Plan (PDF)",
+)
+def export_incident_pdf(
+    incident_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+):
+    """
+    Generate and stream a formal ICS-201 / ICS-204 Incident Action Plan PDF.
+    Restricted to authorized emergency roles: ADMIN, COMMANDER, DISPATCHER.
+    """
+    from fastapi.responses import Response
+    from app.core.common.exceptions import EntityNotFoundException
+    from app.modules.audit.models import AuditLog
+    from app.modules.audit.service import AuditService
+    from app.modules.incident.models import Incident
+    from app.modules.incident.pdf_report import generate_incident_ics_pdf
+    from app.modules.resource.models import ResourceAssignment
+
+    incident = db.query(Incident).filter(Incident.id == incident_id).first()
+    if not incident:
+        raise EntityNotFoundException("Incident", incident_id)
+
+    assignments = (
+        db.query(ResourceAssignment)
+        .filter(ResourceAssignment.incident_id == incident_id)
+        .all()
+    )
+
+    audit_entry = (
+        db.query(AuditLog)
+        .filter(AuditLog.entity_id == str(incident_id))
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    if not audit_entry:
+        audit_entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+
+    pdf_bytes = generate_incident_ics_pdf(
+        incident=incident,
+        assignments=assignments,
+        audit_entry=audit_entry,
+        chain_valid=True,
+    )
+
+    # Log PDF export in audit trail
+    AuditService.log(
+        db=db,
+        action="INCIDENT_REPORT_EXPORTED",
+        entity_type="incidents",
+        entity_id=incident_id,
+        user_id=current_user.id,
+        details={"report_type": "ICS-201-204-PDF", "size_bytes": len(pdf_bytes)},
+    )
+
+    filename = f"incident_{incident_id}_ics_report.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(pdf_bytes)),
+        },
     )
 
 

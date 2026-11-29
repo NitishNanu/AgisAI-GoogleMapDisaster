@@ -9,7 +9,7 @@ Defines the request and response models for:
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ============================================================================
 # INCIDENT INTELLIGENCE AGENT SCHEMAS
@@ -175,3 +175,29 @@ class ScenarioStressTestResult(BaseModel):
     mitigation_recommendations: list[str]
     cascading_timeline: list[ScenarioInjectEvent]
     simulation_curve: list[dict[str, Any]]
+
+
+# ============================================================================
+# MULTI-AGENT BLACKBOARD SCHEMAS
+# ============================================================================
+
+class BlackboardMessageDTO(BaseModel):
+    id: int
+    incident_id: int
+    agent_name: str
+    round_number: int
+    message_type: str
+    content: dict[str, Any]
+    status: str
+    created_at: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BlackboardRunResponse(BaseModel):
+    incident_id: int
+    round_number: int
+    messages: list[BlackboardMessageDTO]
+    proposed_decision_id: int | None = None
+    status: str
+

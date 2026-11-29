@@ -141,3 +141,38 @@ class TestTimeHorizonForecaster:
         assert f.zones[0].horizon_minutes == 0
         assert f.zones[4].horizon_minutes == 60
         assert f.zones[4].radius_meters > f.zones[0].radius_meters
+
+    def test_forecast_fire_spread_wind_direction(self) -> None:
+        """
+        Wind direction follows meteorological convention (FROM which wind blows).
+        Fire spreads downwind toward (wind_from + 180) % 360.
+        """
+        mock_fire = MagicMock()
+        mock_fire.id = 202
+        mock_fire.disaster_type = "FIRE"
+        mock_fire.severity = "HIGH"
+        mock_fire.affected_radius_meters = 200.0
+        mock_fire.latitude = 30.75
+        mock_fire.longitude = 76.79
+
+        # Default wind direction (225° SW -> spreads 45° NE)
+        forecast_default = TimeHorizonForecaster.forecast_fire_spread([mock_fire])
+        assert forecast_default[0].spread_direction_degrees == 45.0
+
+        # Concrete test 1: wind from 270° (West) -> spread toward 90° (East)
+        fc_270 = TimeHorizonForecaster.forecast_fire_spread([mock_fire], wind_direction_degrees=270.0)
+        assert fc_270[0].spread_direction_degrees == 90.0
+
+        # Concrete test 2: wind from 0° (North) -> spread toward 180° (South)
+        fc_0 = TimeHorizonForecaster.forecast_fire_spread([mock_fire], wind_direction_degrees=0.0)
+        assert fc_0[0].spread_direction_degrees == 180.0
+
+        # Concrete test 3: wrap-around at 350° -> spread toward 170° (530 % 360)
+        fc_350 = TimeHorizonForecaster.forecast_fire_spread([mock_fire], wind_direction_degrees=350.0)
+        assert fc_350[0].spread_direction_degrees == 170.0
+
+        # Concrete test 4: wrap-around at 360° -> spread toward 180° (South)
+        fc_360 = TimeHorizonForecaster.forecast_fire_spread([mock_fire], wind_direction_degrees=360.0)
+        assert fc_360[0].spread_direction_degrees == 180.0
+
+

@@ -50,8 +50,13 @@ except ImportError:
 
 
 import os
+import sys
 
-os.environ["ENVIRONMENT"] = "test"
+# Ensure backend root is on sys.path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+os.environ["ENVIRONMENT"] = "testing"
+os.environ["SIMULATION_AUTO_START"] = "false"
 os.environ.setdefault("SECRET_KEY", "test_secret_key_32_characters_minimum_len")
 
 from app.core.database.base import Base
@@ -113,6 +118,7 @@ def create_test_tables():
     """
     # Import models to register with metadata
     import app.modules.ai.models  # noqa: F401
+    import app.modules.analytics.models  # noqa: F401
     import app.modules.audit.models  # noqa: F401
     import app.modules.auth.models  # noqa: F401
     import app.modules.hospital.models  # noqa: F401
@@ -133,7 +139,8 @@ def create_test_tables():
                 "(999, 'admin@aegis.local', 'fakehash', 'Admin', 'ADMIN', 1), "
                 "(998, 'commander@aegis.local', 'fakehash', 'Commander', 'COMMANDER', 1), "
                 "(997, 'citizen@aegis.local', 'fakehash', 'Citizen', 'CITIZEN', 1), "
-                "(996, 'dispatcher@aegis.local', 'fakehash', 'Dispatcher', 'DISPATCHER', 1)"
+                "(996, 'dispatcher@aegis.local', 'fakehash', 'Dispatcher', 'DISPATCHER', 1), "
+                "(995, 'responder@aegis.local', 'fakehash', 'Responder', 'RESPONDER', 1)"
             )
         )
 
@@ -214,3 +221,21 @@ def commander_headers(commander_token: str) -> dict:
 def citizen_headers(citizen_token: str) -> dict:
     """Authorization header dict for CITIZEN requests."""
     return {"Authorization": f"Bearer {citizen_token}"}
+
+
+@pytest.fixture(scope="session")
+def responder_token() -> str:
+    """Pre-minted JWT for a synthetic RESPONDER user (ID=995)."""
+    return create_access_token(subject=995, role="RESPONDER")
+
+
+@pytest.fixture()
+def responder_headers(responder_token: str) -> dict:
+    """Authorization header dict for RESPONDER requests."""
+    return {"Authorization": f"Bearer {responder_token}"}
+
+
+@pytest.fixture()
+def dispatcher_headers(dispatcher_token: str) -> dict:
+    """Authorization header dict for DISPATCHER requests."""
+    return {"Authorization": f"Bearer {dispatcher_token}"}

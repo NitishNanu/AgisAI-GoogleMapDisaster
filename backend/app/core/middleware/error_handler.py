@@ -97,12 +97,13 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
                 errors=exc.errors(),
                 duration_ms=round(process_ms, 2),
             )
+            status_422 = status.HTTP_422_UNPROCESSABLE_CONTENT if hasattr(status, "HTTP_422_UNPROCESSABLE_CONTENT") else 422
             return JSONResponse(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status_422,
                 headers={"X-Request-ID": request_id},
                 content={
                     "success": False,
-                    "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "status_code": status_422,
                     "message": "Request validation failed.",
                     "data": None,
                     "error": {"detail": exc.errors()},

@@ -8,7 +8,7 @@ RescueTeam, routing geometry, and ETA details.
 import json
 from typing import Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.modules.incident.models import Incident
 from app.modules.resource.models import RescueTeam, ResourceAssignment
@@ -39,7 +39,10 @@ class MissionService:
         - completed_at
         - created_at
         """
-        query = db.query(ResourceAssignment)
+        query = db.query(ResourceAssignment).options(
+            joinedload(ResourceAssignment.incident),
+            joinedload(ResourceAssignment.team),
+        )
 
         if active_only:
             query = query.filter(
@@ -51,8 +54,8 @@ class MissionService:
         missions: list[dict[str, Any]] = []
 
         for a in assignments:
-            incident = a.incident or db.query(Incident).filter(Incident.id == a.incident_id).first()
-            team = a.team or db.query(RescueTeam).filter(RescueTeam.id == a.team_id).first()
+            incident = a.incident
+            team = a.team
 
             if incident is None or team is None:
                 continue
@@ -104,7 +107,10 @@ class MissionService:
         """
         Return complete nested mission details for a single mission assignment.
         """
-        query = db.query(ResourceAssignment)
+        query = db.query(ResourceAssignment).options(
+            joinedload(ResourceAssignment.incident),
+            joinedload(ResourceAssignment.team),
+        )
         try:
             aid = int(assignment_id)
             query = query.filter(ResourceAssignment.id == aid)

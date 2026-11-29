@@ -1,0 +1,650 @@
+[
+  {
+    "id": "REAL_001",
+    "text": "Water is up to my chest in Andheri subway please send rescue boat quickly my mother is with me",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_002",
+    "text": "Mithi river overflowed completely all ground floor tenements in Kranti Nagar under 4ft muddy water",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_003",
+    "text": "Continuous cloudburst since 3am, Dadar circle looking like a swimming pool, all cars submerged",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_004",
+    "text": "We are stuck on roof of our house in Sangli basti, flood current is very fast please hurry",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_005",
+    "text": "Heavy waterlogging on Western Express Highway near domestic airport, traffic completely halted",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_006",
+    "text": "Canal breach in village near canal bund, paddy fields and 50 houses submerged overnight",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_007",
+    "text": "Basement parking flooded up to ceiling in highrise apartment, emergency pumps failing",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_008",
+    "text": "School bus surrounded by flash flood water on low causeway bridge, 20 children waiting inside",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_009",
+    "text": "Drainage backflow caused dirty sewage water to flood entire residential colony ground floors",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_010",
+    "text": "Rainwater entered electrical substation near river bank, power cut off due to water inundation",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_011",
+    "text": "Nullah overflowing into slums near railway tracks, people moving their belongings on cots",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_012",
+    "text": "Severe flash flood gushing through narrow mountain town main bazaar washing away parked scooters",
+    "label": "FLOOD",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_013",
+    "text": "Massive smoke billowing from chemical godown in Bhiwandi, loud thuds of drums bursting",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_014",
+    "text": "Apartment on 14th floor caught fire due to AC compressor blast, flames visible from balcony",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_015",
+    "text": "Fire in slum cluster near Bandra station, dry bamboo huts catching fire in seconds",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_016",
+    "text": "Hospital ICU caught fire due to short circuit, doctors trying to evacuate patients on stretchers",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_017",
+    "text": "Forest fire spreading along hill slopes near residential colony, wind blowing embers into gardens",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_018",
+    "text": "Coaching center on second floor on fire, students jumping on mattresses below to escape",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_019",
+    "text": "Dense black smoke from tire godown fire suffocating whole neighborhood, fire brigade on scene",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_020",
+    "text": "Fire broke out in shopping mall food court kitchen, fire alarms ringing and people rushing down stairs",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_021",
+    "text": "LPG cylinder delivery truck caught fire, 5 cylinders have already exploded with fireball",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_022",
+    "text": "Plastic manufacturing godown fully engulfed in raging flames, fire tenders struggling with water shortage",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_023",
+    "text": "Short circuit in cloth market basement shop, dense toxic fumes trapped in narrow galli",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_024",
+    "text": "Dry grass and bush fire near highway fuel station, petrol pump staff spraying foam",
+    "label": "FIRE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_025",
+    "text": "Everything was shaking violently for 20 seconds, ceiling fan swinging and wall mirrors cracked",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_026",
+    "text": "Strong earthquake tremor felt across Delhi NCR, everyone ran down stairs from highrise apartments",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_027",
+    "text": "Old school building cracked down the middle during magnitude 5.8 tremor, students evacuated to ground",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_028",
+    "text": "Massive aftershock jolted the town at midnight, people sleeping on streets out of fear",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_029",
+    "text": "Earthquake tremor caused fissures on village road and water pipe burst underground",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_030",
+    "text": "Epicenter near Uttarkashi, tremors shook hills, plaster falling from ceilings in district hospital",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_031",
+    "text": "Rattling sound like freight train before violent horizontal tremor shook all furniture off walls",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_032",
+    "text": "Felt 3 tremors within 2 hours, cracks opened in ceiling beams of our 50-year-old apartment building",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_033",
+    "text": "Ground shook so violently that standing up was impossible, temple shikhara tilted dangerously",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_034",
+    "text": "Seismic shocks registered at magnitude 6.4, bridge spans separated by several inches",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_035",
+    "text": "Tremors felt while driving car, felt like tires were punctured before realizing it was an earthquake",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_036",
+    "text": "Earthquake caused boundary walls of several bungalows to collapse into adjacent alleys",
+    "label": "EARTHQUAKE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_037",
+    "text": "Huge boulder fell on Mumbai-Pune expressway near Khandala, traffic backed up for 10 kilometers",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_038",
+    "text": "Entire hillside gave way after cloudburst, mud and trees buried 3 houses in hill village",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_039",
+    "text": "Road to Kedarnath blocked by rockslide at jungle chatti, 500 pilgrims stranded on road",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_040",
+    "text": "Mudflow and slush poured into tea estate staff quarters from mountain slope above",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_041",
+    "text": "Retaining wall along ghat road collapsed into valley, carrying half the asphalt road with it",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_042",
+    "text": "Continuous rain triggered mud avalanche that swept passenger jeep down into steep gorge",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_043",
+    "text": "Hillock collapsed on railway tracks between two tunnels, passenger train stopped just in time",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_044",
+    "text": "Loose shale and gravel falling continuously across hairpin bend, vehicle wheels getting stuck",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_045",
+    "text": "Massive landslide wiped out 200 meters of national highway, restoration will take at least 3 days",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_046",
+    "text": "Earth slip behind resort crushed swimming pool and dining hall, tourists evacuating on foot",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_047",
+    "text": "Saturated soil slope slid down on hillside road, debris piled 10 feet high across both lanes",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_048",
+    "text": "Rockfall alert issued on mountain highway, heavy boulders crashed onto parked cargo truck",
+    "label": "LANDSLIDE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_049",
+    "text": "Cyclone Biparjoy making landfall, winds howling at 120kmph and tin roofs flying through air",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_050",
+    "text": "High sea waves breached marina promenade, seawater entering coastal cottages and roads",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_051",
+    "text": "Uprooted banyan trees lying across major roads after night of torrential cyclonic gales",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_052",
+    "text": "Extreme barometric drop, coastal fishing boats overturned in harbor by violent storm surge",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_053",
+    "text": "Electricity pylons bent like matchsticks in coastal delta due to fierce cyclone gusting",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_054",
+    "text": "Tin shed from warehouse blew away and smashed into residential colony parking lot",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_055",
+    "text": "Coastal storm surge has reached 3 meters above normal tide, sea water inside beach resorts",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_056",
+    "text": "Gale force winds shattered glass facades of IT park towers, roads littered with glass shards",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_057",
+    "text": "Red alert for severe cyclonic storm approaching coast, mandatory evacuation of fishermen settlements",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_058",
+    "text": "Horizontal blinding rain with 130 kmph gusts, impossible to stand outside, mobile towers down",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_059",
+    "text": "Severe tropical storm knocked down coconut trees onto power lines plunging district into darkness",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_060",
+    "text": "Sea wall gave away under cyclonic tidal pounding, saltwater flooding village streets",
+    "label": "CYCLONE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_061",
+    "text": "Four storey chawl collapsed in Dongri, 25 people suspected trapped under concrete wreckage",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_062",
+    "text": "Under-construction flyover segment dropped onto moving traffic below, crane deployed",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_063",
+    "text": "Roof of 60-year-old textile mill canteen caved in during lunch hour, workers injured",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_064",
+    "text": "Foundation excavation on adjacent plot caused three-story apartment to tilt and collapse",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_065",
+    "text": "Balcony of second floor collapsed onto vegetable vendors on street below",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_066",
+    "text": "Multi-deck parking slab pancaked onto lower level, crushing 15 cars and two attendants",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_067",
+    "text": "Ceiling of government hospital ward fell on patient beds, staff rushing with stretchers",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_068",
+    "text": "Old dilapidated building in walled city gave way after heavy rain, rescue workers digging by hand",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_069",
+    "text": "Concrete lintel beam cracked and staircase detached from apartment building, residents trapped on upper floors",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_070",
+    "text": "Grain storage warehouse structure collapsed under weight of stacked bags, workers buried",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_071",
+    "text": "Facade masonry and parapet wall collapsed onto busy market footpath crushing three stalls",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_072",
+    "text": "Basement pillar buckled during illegal remodeling, entire residential tower evacuated urgently",
+    "label": "BUILDING_COLLAPSE",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_073",
+    "text": "Multi vehicle pileup on expressway in thick morning fog, 12 cars smashed into each other",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_074",
+    "text": "State transport luxury bus overturned into roadside ditch on sharp turn, 30 injured",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_075",
+    "text": "Oil tanker truck overturned on bridge spilling furnace oil, roadway slick and two-wheelers skidding",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_076",
+    "text": "Speeding truck broke through median barrier and collided head on with passenger tempo",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_077",
+    "text": "Motorcycle rider thrown 20 feet after colliding with dumper truck at traffic signal, unconscious",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_078",
+    "text": "Auto rickshaw crushed between two private buses at red light, passengers need immediate ambulance",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_079",
+    "text": "Cargo container detached from trailer on flyover and landed on small hatchback car below",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_080",
+    "text": "Sedan car hit concrete road divider at 100kmph, engine compartment in flames, driver extracted",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_081",
+    "text": "School van collided with tractor trolley on rural road, villagers helping injured kids",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_082",
+    "text": "Drunk driver rammed SUV into night pavement dwellers, police and ambulance dispatched",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_083",
+    "text": "Delivery boy bike slipped on diesel spill and hit by following truck on ring road flyover",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_084",
+    "text": "Highway bus rear ended stationary breakdown truck on shoulder, front cabin completely crumpled",
+    "label": "ROAD_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_085",
+    "text": "Ammonia gas leak from ice cold storage factory in MIDC, residents coughing and eyes burning",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_086",
+    "text": "Boiler exploded in chemical dye manufacturing unit, blast heard 3km away, fire spreading",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_087",
+    "text": "Chlorine gas valve leakage at municipal water treatment plant, operators fainting",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_088",
+    "text": "Molten metal splashed from induction furnace at steel rolling mill, 4 foundry workers burned",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_089",
+    "text": "Toxic solvent tanker burst valve while unloading at pharmaceutical facility, hazmat team required",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_090",
+    "text": "Chemical reactor vessel overpressurized and exploded, blowing roof off synthesis lab",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_091",
+    "text": "Dense orange nitric acid fumes leaking from storage tank near railway freight siding",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_092",
+    "text": "Underground high pressure LPG pipeline rupture near refinery perimeter wall, siren sounding",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_093",
+    "text": "Grain elevator dust explosion blew out side panels of storage silo, workers trapped on gantry",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_094",
+    "text": "Acid spill from broken storage vat eating through factory floor and releasing choking vapors",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_095",
+    "text": "Sulfur dioxide leak detected in fertilizer plant compound, plant emergency lockdown initiated",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_096",
+    "text": "Electrical flashover in high voltage capacitor bank caused fire and arc blast injuries in substation",
+    "label": "INDUSTRIAL_ACCIDENT",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_097",
+    "text": "Municipal corporation notice: water supply will be shut off tomorrow for valve replacement",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_098",
+    "text": "Lost black labrador retriever dog with red collar near sector 4 community center",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_099",
+    "text": "Loud wedding procession with DJ music blocking colony lane, please send beat constable",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_100",
+    "text": "Pothole on main market street has become very deep, please ask road department to patch it",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_101",
+    "text": "Garbage truck has not visited our street for three days, garbage bin overflowing on pavement",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_102",
+    "text": "Scheduled power cut from 10am to 4pm for tree trimming near overhead electrical cables",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_103",
+    "text": "Streetlight not working on lane 5 for two weeks, area is very dark at night",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_104",
+    "text": "Found lost set of two-wheeler keys near jogging track park bench, deposited at guard booth",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_105",
+    "text": "Inquiry regarding opening hours of Aadhaar card enrollment center at collector office",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_106",
+    "text": "Stray cattle herd sitting in middle of junction causing minor vehicular slowdown",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_107",
+    "text": "Tree branch fell on empty parked car causing minor dent on roof, no injuries reported",
+    "label": "OTHER",
+    "is_synthetic": false
+  },
+  {
+    "id": "REAL_108",
+    "text": "Application status inquiry for residential building construction trade license renewal",
+    "label": "OTHER",
+    "is_synthetic": false
+  }
+]

@@ -9,7 +9,7 @@ Endpoints:
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from app.core.common.response import ApiResponse
@@ -52,11 +52,17 @@ class AssistantQueryRequest(BaseModel):
 @router.post("/severity/predict", response_model=ApiResponse[dict[str, Any]])
 def predict_disaster_severity(
     payload: SeverityPredictRequest,
+    explain: bool = Query(default=False, description="Compute exact TreeSHAP feature attributions on XGBoost model"),
     _: User = Depends(get_current_active_user),
 ) -> ApiResponse[dict[str, Any]]:
     """Classify incident severity using trained XGBoost gradient boosted model."""
     model = DisasterSeverityModel.get_instance()
     result = model.predict_severity(payload.model_dump())
+    if explain:
+        from app.modules.ml_intelligence.xai import DisasterXAIExplainer
+        xai = DisasterXAIExplainer.get_instance()
+        explanation = xai.explain_prediction(payload.model_dump())
+        result["explanation"] = explanation
     return ApiResponse.ok(data=result, message="XGBoost severity prediction generated successfully.")
 
 

@@ -6,7 +6,7 @@ All settings are validated at startup — missing required vars raise immediatel
 """
 
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,7 +20,7 @@ class AppSettings(BaseSettings):
     # ----------------------------------------------------------------
     # Application Metadata
     # ----------------------------------------------------------------
-    PROJECT_NAME: str = "AegisAI - AI-Powered Disaster Response & Digital Twin Platform"
+    PROJECT_NAME: str = "AegisAI - Disaster Response & Digital Twin Platform"
     VERSION: str = "1.0.0"
     API_V1: str = "/api/v1"
     DEBUG: bool = False
@@ -37,6 +37,8 @@ class AppSettings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    INITIAL_ADMIN_EMAIL: str | None = Field(default=None, description="Bootstrap admin email from env")
+    INITIAL_ADMIN_PASSWORD: str | None = Field(default=None, description="Bootstrap admin password from env")
 
     # ----------------------------------------------------------------
     # PostgreSQL Database
@@ -100,8 +102,6 @@ class AppSettings(BaseSettings):
     CORS_ORIGINS: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
     ]
 
     # ----------------------------------------------------------------
@@ -112,7 +112,7 @@ class AppSettings(BaseSettings):
     RATE_LIMIT_AI: str = "20/minute"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", "backend/.env"),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
@@ -121,10 +121,40 @@ class AppSettings(BaseSettings):
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, v: object) -> list[str]:
-        """Parse CORS origins from comma-separated string or list."""
+        """Parse CORS origins strictly from comma-separated string or list without wildcards."""
+        origins: list[str] = []
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",") if origin.strip()]
-        return list(v)  # type: ignore[arg-type]
+            origins = [origin.strip() for origin in v.split(",") if origin.strip()]
+        elif isinstance(v, (list, tuple, set)):
+            origins = [str(origin).strip() for origin in v if str(origin).strip()]
+
+        cleaned = [o for o in origins if o != "*"]
+        return cleaned or ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "AppSettings":
+        env = (self.ENVIRONMENT or "").lower()
+        if env not in ("development", "test", "testing"):
+            placeholder_patterns = [
+                "CHANGE_THIS",
+                "PLACEHOLDER",
+                "DEFAULT",
+            ]
+            if any(p in self.SECRET_KEY.upper() for p in placeholder_patterns):
+                raise ValueError(
+                    f"Insecure placeholder SECRET_KEY not allowed in {self.ENVIRONMENT} environment."
+                )
+
+            if self.POSTGRES_PASSWORD in ("postgres", "password", "aegis_password", ""):
+                raise ValueError(
+                    f"Default or empty POSTGRES_PASSWORD not allowed in {self.ENVIRONMENT} environment."
+                )
+
+            if self.RABBITMQ_PASSWORD in ("guest", "password", ""):
+                raise ValueError(
+                    f"Default or empty RABBITMQ_PASSWORD not allowed in {self.ENVIRONMENT} environment."
+                )
+        return self
 
     @property
     def DATABASE_URL(self) -> str:

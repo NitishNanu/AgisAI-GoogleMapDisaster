@@ -16,7 +16,7 @@ Query endpoints (authenticated):
   GET  /api/v1/simulation/buildings      — building states with damage tracking
 """
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.common.response import ApiResponse
@@ -326,33 +326,39 @@ def run_what_if_comparison(
 )
 def get_replay_history(
     limit: int = Query(default=50, ge=1, le=500),
-    _: User | None = Depends(get_optional_user),
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
 ) -> ApiResponse[list]:
     """Return historical tick snapshots recorded by the Replay Manager."""
     from app.modules.simulation.replay import replay_manager  # noqa: PLC0415
 
     history = replay_manager.get_history(limit=limit)
+    stats = replay_manager.get_memory_stats()
     return ApiResponse.ok(
         data=[s.model_dump(exclude={"state_snapshot"}) for s in history],
-        message=f"Retrieved {len(history)} replay timeline snapshots.",
+        message=f"Retrieved {len(history)} replay timeline snapshots ({stats['total_memory_mb']} MB used).",
     )
 
 
 @router.get(
     "/replay/tick/{target_tick}",
-    response_model=ApiResponse[dict | None],
+    response_model=ApiResponse[dict],
     summary="Seek and inspect historical snapshot at specific tick",
 )
 def seek_historical_tick(
     target_tick: int,
-    _: User | None = Depends(get_optional_user),
-) -> ApiResponse[dict | None]:
-    """Retrieve full historical state snapshot at the given tick."""
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
+) -> ApiResponse[dict]:
+    """Retrieve full historical state snapshot at the given tick. Returns 404 if not found."""
     from app.modules.simulation.replay import replay_manager  # noqa: PLC0415
 
     snapshot = replay_manager.get_snapshot_by_tick(target_tick)
     if not snapshot:
-        return ApiResponse.ok(data=None, message=f"No replay snapshot found for tick {target_tick}.")
+        tick_range = replay_manager.get_tick_range()
+        range_msg = f" Available tick range: [{tick_range[0]}, {tick_range[1]}]." if tick_range else " No ticks recorded yet."
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No replay snapshot found for tick {target_tick}.{range_msg}",
+        )
 
     return ApiResponse.ok(
         data=snapshot.model_dump(),
@@ -375,14 +381,50 @@ def create_checkpoint(
     from app.modules.simulation.replay import replay_manager  # noqa: PLC0415
 
     name = payload.get("name", f"checkpoint_tick_{engine.tick_count}")
-    snapshot = replay_manager.record_tick_snapshot(
-        engine.tick_count,
-        engine.get_snapshot(),
-    )
+    snapshot = replay_manager.get_snapshot_by_tick(engine.tick_count)
+    if not snapshot:
+        snapshot = replay_manager.record_tick_snapshot(
+            engine.tick_count,
+            engine.get_snapshot(),
+        )
     replay_manager.create_named_checkpoint(name, snapshot)
 
     return ApiResponse.created(
-        data={"name": name, "tick": engine.tick_count},
-        message=f"Checkpoint '{name}' created at tick {engine.tick_count}.",
+        data={"name": name, "tick": snapshot.tick, "timestamp": snapshot.timestamp},
+        message=f"Checkpoint '{name}' created at tick {snapshot.tick}.",
+    )
+
+
+@router.get(
+    "/replay/checkpoints",
+    response_model=ApiResponse[list],
+    summary="List all named checkpoints",
+)
+def list_checkpoints(
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
+) -> ApiResponse[list]:
+    """List all saved named checkpoints."""
+    from app.modules.simulation.replay import replay_manager  # noqa: PLC0415
+
+    return ApiResponse.ok(
+        data=replay_manager.list_named_checkpoints(),
+        message="Retrieved named checkpoints.",
+    )
+
+
+@router.get(
+    "/replay/stats",
+    response_model=ApiResponse[dict],
+    summary="Get replay memory usage and ring buffer stats",
+)
+def get_replay_stats(
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
+) -> ApiResponse[dict]:
+    """Return flight recorder ring buffer capacity and memory footprint statistics."""
+    from app.modules.simulation.replay import replay_manager  # noqa: PLC0415
+
+    return ApiResponse.ok(
+        data=replay_manager.get_memory_stats(),
+        message="Replay memory statistics retrieved.",
     )
 

@@ -11,9 +11,10 @@ Provides dispatching and mission lifecycle management endpoints:
 
 import json
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.cache.idempotency import idempotency_manager
 from app.core.cache.redis_client import get_redis
 from app.core.common.response import ApiResponse
 from app.core.common.sanitizer import sanitize_text
@@ -31,7 +32,8 @@ from app.modules.resource.schemas import (
 )
 from app.services.assignment_service import AssignmentService
 
-_idempotency_cache: dict[str, dict] = {}
+# Resilient idempotency manager (Redis with bounded in-memory fallback)
+_idempotency_cache = idempotency_manager._memory_cache
 
 router = APIRouter(prefix="/assignments", tags=["Assignments & Dispatch"])
 
@@ -93,28 +95,26 @@ def get_assignment(
 )
 async def dispatch_team(
     payload: AssignmentCreate,
+    response: Response,
     x_idempotency_key: str | None = Header(None, alias="X-Idempotency-Key"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
 ) -> ApiResponse[AssignmentResponse]:
     # Check idempotency key if provided
-    if x_idempotency_key:
-        cache_key = f"aegis:idempotency:{x_idempotency_key}"
-        r = get_redis()
-        cached_bytes = None
-        if r:
-            try:
-                cached_bytes = r.get(cache_key)
-            except Exception:
-                pass
-        if cached_bytes:
+    effective_key = x_idempotency_key or idempotency_key
+    if effective_key:
+        cached_data = idempotency_manager.check_and_get(
+            key=effective_key,
+            user_id=current_user.id,
+            method="POST",
+            path="/api/v1/assignments",
+            body=payload.model_dump(),
+        )
+        if cached_data:
+            response.status_code = status.HTTP_200_OK
             return ApiResponse.ok(
-                data=AssignmentResponse(**json.loads(cached_bytes)),
-                message="Returning previously dispatched assignment (idempotent duplicate).",
-            )
-        elif x_idempotency_key in _idempotency_cache:
-            return ApiResponse.ok(
-                data=AssignmentResponse(**_idempotency_cache[x_idempotency_key]),
+                data=AssignmentResponse(**cached_data),
                 message="Returning previously dispatched assignment (idempotent duplicate).",
             )
 
@@ -133,14 +133,16 @@ async def dispatch_team(
     payload_dump = response_data.model_dump(mode="json")
 
     # Store in idempotency cache
-    if x_idempotency_key:
-        cache_key = f"aegis:idempotency:{x_idempotency_key}"
-        _idempotency_cache[x_idempotency_key] = payload_dump
-        if r := get_redis():
-            try:
-                r.set(cache_key, json.dumps(payload_dump), ex=300)
-            except Exception:
-                pass
+    if effective_key:
+        idempotency_manager.store_scoped(
+            key=effective_key,
+            user_id=current_user.id,
+            method="POST",
+            path="/api/v1/assignments",
+            response_data=payload_dump,
+            body=payload.model_dump(),
+            ttl_seconds=86400,
+        )
 
     try:
         await ws_manager.broadcast_to_channel(
@@ -171,15 +173,46 @@ async def dispatch_team(
 async def update_assignment_status(
     assignment_id: int,
     payload: AssignmentStatusUpdate,
+    response: Response,
+    x_idempotency_key: str | None = Header(None, alias="X-Idempotency-Key"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
-    _: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER", "RESPONDER"])),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER", "RESPONDER"])),
 ) -> ApiResponse[AssignmentResponse]:
+    effective_key = x_idempotency_key or idempotency_key
+    if effective_key:
+        cached_data = idempotency_manager.check_and_get(
+            key=effective_key,
+            user_id=current_user.id,
+            method="PUT",
+            path=f"/api/v1/assignments/{assignment_id}/status",
+            body=payload.model_dump(),
+        )
+        if cached_data:
+            response.status_code = status.HTTP_200_OK
+            return ApiResponse.ok(
+                data=AssignmentResponse(**cached_data),
+                message="Returning previously updated assignment status (idempotent duplicate).",
+            )
+
     assignment = AssignmentService.update_assignment_status(
         db=db,
         assignment_id=assignment_id,
         new_status=payload.status.value if hasattr(payload.status, "value") else str(payload.status),
     )
     response_data = AssignmentResponse.model_validate(assignment)
+    payload_dump = response_data.model_dump(mode="json")
+
+    if effective_key:
+        idempotency_manager.store_scoped(
+            key=effective_key,
+            user_id=current_user.id,
+            method="PUT",
+            path=f"/api/v1/assignments/{assignment_id}/status",
+            response_data=payload_dump,
+            body=payload.model_dump(),
+            ttl_seconds=86400,
+        )
 
     try:
         await ws_manager.broadcast_to_channel(

@@ -67,9 +67,15 @@ router = APIRouter(prefix="/predictions", tags=["AI & Prediction Engine"])
 def get_predictive_dashboard(
     simulation_id: str | None = Query(None, description="Optional simulation ID"),
     db: Session = Depends(get_db),
-    _: User | None = Depends(get_optional_user),
+    current_user: User | None = Depends(get_optional_user),
 ) -> ApiResponse[PredictiveDashboardResponse]:
     result = PredictionService.get_predictive_dashboard(db, simulation_id=simulation_id)
+    # If unauthenticated, strip sensitive hospital capacity and fleet shortfall details
+    if current_user is None:
+        result.hospitals = []
+        result.resources = []
+        result.alerts = [a for a in result.alerts if a.type not in ("OVERLOAD", "SHORTAGE")]
+
     return ApiResponse.ok(
         data=result,
         message="Predictive dashboard telemetry generated.",
@@ -96,7 +102,7 @@ def get_casualty_forecast(
 )
 def get_hospital_forecast(
     db: Session = Depends(get_db),
-    _: User | None = Depends(get_optional_user),
+    current_user: User = Depends(get_current_active_user),
 ) -> ApiResponse[list[HospitalLoadForecastDTO]]:
     result = PredictionService.get_hospital_forecast(db)
     return ApiResponse.ok(data=result, message="Hospital load forecast generated.")
@@ -109,7 +115,7 @@ def get_hospital_forecast(
 )
 def get_resource_forecast(
     db: Session = Depends(get_db),
-    _: User | None = Depends(get_optional_user),
+    current_user: User = Depends(get_current_active_user),
 ) -> ApiResponse[list[ResourceDemandForecastDTO]]:
     result = PredictionService.get_resource_forecast(db)
     return ApiResponse.ok(data=result, message="Resource demand forecast generated.")
@@ -134,10 +140,18 @@ def get_disaster_risk_forecast(
     summary="Get multi-horizon fire propagation zones",
 )
 def get_fire_spread_forecast(
+    wind_direction_degrees: float | None = Query(
+        None, ge=0.0, le=360.0, description="Wind direction in degrees (0=North, 90=East, 180=South, 270=West)"
+    ),
+    wind_speed_kmh: float | None = Query(None, ge=0.0, description="Wind speed in km/h"),
     db: Session = Depends(get_db),
     _: User | None = Depends(get_optional_user),
 ) -> ApiResponse[list[FireSpreadForecastDTO]]:
-    result = PredictionService.get_fire_spread_forecast(db)
+    result = PredictionService.get_fire_spread_forecast(
+        db,
+        wind_direction_degrees=wind_direction_degrees,
+        wind_speed_kmh=wind_speed_kmh,
+    )
     return ApiResponse.ok(data=result, message="Fire spread forecast generated.")
 
 

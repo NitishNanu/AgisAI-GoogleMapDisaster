@@ -11,6 +11,8 @@ Tests the foundational layers of the platform:
 """
 
 
+import pytest
+
 from app.core.common.exceptions import (
     ConflictException,
     EntityNotFoundException,
@@ -40,6 +42,49 @@ class TestSettings:
 
     def test_environment_field_exists(self):
         assert settings.ENVIRONMENT in ("development", "staging", "production", "testing")
+
+    def test_production_rejects_placeholder_secret_key(self):
+        from app.core.config.settings import AppSettings
+        import pytest
+        with pytest.raises(ValueError, match="Insecure placeholder SECRET_KEY"):
+            AppSettings(
+                ENVIRONMENT="production",
+                SECRET_KEY="CHANGE_THIS_TO_A_32_CHAR_SECRET_KEY_FOR_LOCAL_DEV",
+                POSTGRES_PASSWORD="strong_prod_db_pass_12345",
+                RABBITMQ_PASSWORD="strong_prod_rmq_pass_12345",
+            )
+
+    def test_production_rejects_default_postgres_password(self):
+        from app.core.config.settings import AppSettings
+        import pytest
+        with pytest.raises(ValueError, match="Default or empty POSTGRES_PASSWORD"):
+            AppSettings(
+                ENVIRONMENT="production",
+                SECRET_KEY="valid_strong_production_signing_key_987654",
+                POSTGRES_PASSWORD="postgres",
+                RABBITMQ_PASSWORD="strong_prod_rmq_pass_12345",
+            )
+
+    def test_production_rejects_default_rabbitmq_password(self):
+        from app.core.config.settings import AppSettings
+        import pytest
+        with pytest.raises(ValueError, match="Default or empty RABBITMQ_PASSWORD"):
+            AppSettings(
+                ENVIRONMENT="production",
+                SECRET_KEY="valid_strong_production_signing_key_987654",
+                POSTGRES_PASSWORD="strong_prod_db_pass_12345",
+                RABBITMQ_PASSWORD="guest",
+            )
+
+    def test_production_accepts_strong_secrets(self):
+        from app.core.config.settings import AppSettings
+        prod_settings = AppSettings(
+            ENVIRONMENT="production",
+            SECRET_KEY="valid_strong_production_signing_key_987654",
+            POSTGRES_PASSWORD="strong_prod_db_pass_12345",
+            RABBITMQ_PASSWORD="strong_prod_rmq_pass_12345",
+        )
+        assert prod_settings.ENVIRONMENT == "production"
 
 
 # --- ApiResponse Envelope ----------------------------------------------------
@@ -157,15 +202,15 @@ class TestDigitalTwinEngine:
         from app.modules.simulation.engine import engine
         assert len(engine.roads) > 0
 
-    def test_tick_increments_count(self):
-        import asyncio
-
+    @pytest.mark.asyncio
+    async def test_tick_increments_count(self):
         from app.modules.simulation.engine import engine
         before = engine.tick_count
-        asyncio.run(engine.tick())
+        await engine.tick()
         assert engine.tick_count == before + 1
 
-    def test_reset_returns_to_initial_state(self):
+    @pytest.mark.asyncio
+    async def test_reset_returns_to_initial_state(self):
         from app.modules.simulation.engine import engine
         engine.force_add_disaster(30.7335, 76.7794, "HIGH")
         assert engine.active_disasters_count >= 1
@@ -173,11 +218,10 @@ class TestDigitalTwinEngine:
         assert engine.tick_count == 0
         assert engine.active_disasters_count == 0
 
-    def test_event_log_populated_after_tick(self):
-        import asyncio
-
+    @pytest.mark.asyncio
+    async def test_event_log_populated_after_tick(self):
         from app.modules.simulation.engine import engine
-        asyncio.run(engine.tick())
+        await engine.tick()
         events = engine.get_event_log()
         assert len(events) > 0
 
@@ -253,3 +297,83 @@ class TestPredictionService:
             assert zone.risk_level in ("HIGH", "MEDIUM", "LOW")
             assert zone.estimated_impacted_population >= 0
             assert zone.recommended_action
+
+
+# --- Seeder & Bootstrap Admin ------------------------------------------------
+
+class TestSeederBootstrap:
+    def test_seeding_with_explicit_env_vars(self, db, monkeypatch):
+        from app.database.seeder import seed_database
+        from app.modules.auth.models import User
+
+        monkeypatch.setenv("INITIAL_ADMIN_EMAIL", "custom_admin@test.io")
+        monkeypatch.setenv("INITIAL_ADMIN_PASSWORD", "CustomAdmin123!@#")
+        seed_database(db=db)
+
+        admin = db.query(User).filter(User.email == "custom_admin@test.io").first()
+        assert admin is not None
+        assert admin.role == "ADMIN"
+
+    def test_seeding_skips_in_production_without_env_vars(self, db, monkeypatch):
+        from app.core.config.settings import settings
+        from app.database.seeder import seed_database
+        from app.modules.auth.models import User
+
+        monkeypatch.delenv("INITIAL_ADMIN_EMAIL", raising=False)
+        monkeypatch.delenv("INITIAL_ADMIN_PASSWORD", raising=False)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_EMAIL", None)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_PASSWORD", None)
+        monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+
+        db.query(User).filter(User.role == "ADMIN").delete()
+        db.commit()
+
+        seed_database(db=db)
+        admin = db.query(User).filter(User.role == "ADMIN").first()
+        assert admin is None
+
+    def test_seeding_uses_dev_fallback_in_development(self, db, monkeypatch):
+        from app.core.config.settings import settings
+        from app.database.seeder import seed_database
+        from app.modules.auth.models import User
+
+        monkeypatch.delenv("INITIAL_ADMIN_EMAIL", raising=False)
+        monkeypatch.delenv("INITIAL_ADMIN_PASSWORD", raising=False)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_EMAIL", None)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_PASSWORD", None)
+        monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+
+        seed_database(db=db)
+        admin = db.query(User).filter(User.email == "admin@aegisai.io").first()
+        assert admin is not None
+        assert admin.role == "ADMIN"
+
+    def test_init_db_with_explicit_env_vars(self, db, monkeypatch):
+        from app.database.init_db import init_db
+        from app.modules.auth.models import User
+
+        monkeypatch.setenv("INITIAL_ADMIN_EMAIL", "init_admin@test.io")
+        monkeypatch.setenv("INITIAL_ADMIN_PASSWORD", "InitAdmin123!@#")
+        init_db(db=db)
+
+        admin = db.query(User).filter(User.email == "init_admin@test.io").first()
+        assert admin is not None
+        assert admin.role == "ADMIN"
+
+    def test_init_db_skips_in_production_without_env_vars(self, db, monkeypatch):
+        from app.core.config.settings import settings
+        from app.database.init_db import init_db
+        from app.modules.auth.models import User
+
+        monkeypatch.delenv("INITIAL_ADMIN_EMAIL", raising=False)
+        monkeypatch.delenv("INITIAL_ADMIN_PASSWORD", raising=False)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_EMAIL", None)
+        monkeypatch.setattr(settings, "INITIAL_ADMIN_PASSWORD", None)
+        monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+
+        db.query(User).filter(User.role == "ADMIN").delete()
+        db.commit()
+
+        init_db(db=db)
+        admin = db.query(User).filter(User.role == "ADMIN").first()
+        assert admin is None

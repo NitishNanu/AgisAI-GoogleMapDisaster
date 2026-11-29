@@ -11,28 +11,34 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(authService.getCachedUser());
-    const [token, setToken] = useState(
-        localStorage.getItem("aegis_access_token") || localStorage.getItem("access_token")
-    );
+    const [token, setToken] = useState(authService.getAccessToken());
     const [isLoading, setIsLoading] = useState(true);
 
-    // Hydrate user profile on initial mount if token exists
+    // Hydrate user session on mount: exchange stored refresh token for in-memory access token (F-25)
     const hydrateUser = useCallback(async () => {
-        const storedToken = localStorage.getItem("aegis_access_token") || localStorage.getItem("access_token");
-        if (storedToken) {
+        const storedRefreshToken = localStorage.getItem("aegis_refresh_token") || localStorage.getItem("refresh_token");
+        if (storedRefreshToken) {
             try {
-                const profile = await authService.getMe();
-                setUser(profile);
-                setToken(storedToken);
-                // Re-connect WebSocket with stored token on page load/refresh
-                wsManager.connect(storedToken);
+                const tokenData = await authService.refreshToken(storedRefreshToken);
+                const accessToken = tokenData?.access_token;
+                if (accessToken) {
+                    authService.setAccessToken(accessToken);
+                    setToken(accessToken);
+                    const profile = await authService.getMe();
+                    setUser(profile);
+                    wsManager.connect(accessToken);
+                } else {
+                    throw new Error("No access token returned from refresh");
+                }
             } catch (err) {
-                console.warn("[AuthContext] Profile hydration failed, clearing session:", err);
+                console.warn("[AuthContext] Session refresh failed, clearing session:", err);
                 authService.logout();
                 setUser(null);
                 setToken(null);
+                wsManager.disconnect();
             }
         } else {
+            authService.logout();
             setUser(null);
             setToken(null);
         }
@@ -44,8 +50,10 @@ export function AuthProvider({ children }) {
 
         // Listen for session expiry from API interceptor
         const handleAuthExpired = () => {
+            authService.logout();
             setUser(null);
             setToken(null);
+            wsManager.disconnect();
         };
 
         window.addEventListener("aegis:auth_expired", handleAuthExpired);

@@ -30,7 +30,7 @@ from app.modules.simulation.scheduler import setup_scheduler, shutdown_scheduler
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle events for the FastAPI application."""
-    if settings.ENVIRONMENT != "test":
+    if settings.ENVIRONMENT not in ("test", "testing"):
         # Startup
         logger.info("aegis_backend_starting", title=settings.PROJECT_NAME, version=settings.VERSION)
         setup_logging()
@@ -41,7 +41,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    if settings.ENVIRONMENT != "test":
+    if settings.ENVIRONMENT not in ("test", "testing"):
         # Shutdown
         logger.info("aegis_backend_shutting_down")
         shutdown_scheduler()
@@ -50,7 +50,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
-    description="AegisAI - Production AI-Powered Emergency Response & Digital Twin Platform",
+    description="AegisAI - Emergency Response & Digital Twin Platform",
     version=settings.VERSION,
     docs_url="/docs",
     redoc_url="/redoc",

@@ -1,9 +1,11 @@
 /**
  * AegisAI Centralized API Client (Axios)
- * Handles automatic JWT injection, concurrent 401 token refresh queue, and error normalization.
+ * Handles automatic JWT injection (in-memory access token, F-25),
+ * concurrent 401 token refresh queue, and error normalization.
  */
 
 import axios from "axios";
+import authService from "./authService";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
 
@@ -31,11 +33,11 @@ const processQueue = (error, token = null) => {
 };
 
 // ---------------------------------------------------------------------------
-// Request Interceptor: Attach JWT Access Token
+// Request Interceptor: Attach In-Memory JWT Access Token (F-25)
 // ---------------------------------------------------------------------------
 api.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem("aegis_access_token") || localStorage.getItem("access_token");
+        const token = authService.getAccessToken();
         if (token && token !== "null" && token !== "undefined" && token.trim() !== "") {
             config.headers.Authorization = `Bearer ${token}`;
         }
@@ -54,7 +56,11 @@ api.interceptors.response.use(
     async (error) => {
         const originalRequest = error.config;
 
-        // Skip refresh logic for auth endpoints
+        if (!originalRequest) {
+            return Promise.reject(error);
+        }
+
+        // Skip refresh logic for auth endpoints to prevent loops
         if (
             originalRequest.url?.includes("/auth/login") ||
             originalRequest.url?.includes("/auth/refresh") ||
@@ -69,6 +75,7 @@ api.interceptors.response.use(
 
             if (!refreshToken) {
                 // No refresh token available, session is expired
+                authService.logout();
                 window.dispatchEvent(new CustomEvent("aegis:auth_expired"));
                 return Promise.reject(error);
             }
@@ -89,7 +96,7 @@ api.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                // Perform token refresh directly with standard axios to avoid recursion
+                // Perform token refresh directly with unintercepted axios to avoid recursion
                 const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {
                     refresh_token: refreshToken
                 }, {
@@ -101,9 +108,7 @@ api.interceptors.response.use(
                 const newRefreshToken = tokenData?.refresh_token;
 
                 if (newAccessToken) {
-                    localStorage.setItem("aegis_access_token", newAccessToken);
-                    localStorage.setItem("access_token", newAccessToken);
-
+                    authService.setAccessToken(newAccessToken);
                     if (newRefreshToken) {
                         localStorage.setItem("aegis_refresh_token", newRefreshToken);
                         localStorage.setItem("refresh_token", newRefreshToken);
@@ -119,12 +124,7 @@ api.interceptors.response.use(
                 }
             } catch (refreshErr) {
                 processQueue(refreshErr, null);
-                localStorage.removeItem("aegis_access_token");
-                localStorage.removeItem("access_token");
-                localStorage.removeItem("aegis_refresh_token");
-                localStorage.removeItem("refresh_token");
-                localStorage.removeItem("aegis_user");
-
+                authService.logout();
                 window.dispatchEvent(new CustomEvent("aegis:auth_expired"));
                 return Promise.reject(refreshErr);
             } finally {

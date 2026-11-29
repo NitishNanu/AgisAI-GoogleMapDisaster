@@ -14,6 +14,7 @@ RBAC Role Hierarchy (highest to lowest privilege):
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+import uuid
 
 import bcrypt
 from fastapi import Depends
@@ -81,6 +82,7 @@ def _create_token(
         "iat": now,
         "exp": now + expires_delta,
         "type": token_type,
+        "jti": str(uuid.uuid4()),
     }
     if extra_claims:
         payload.update(extra_claims)

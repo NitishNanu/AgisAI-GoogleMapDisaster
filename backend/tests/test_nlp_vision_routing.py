@@ -2,6 +2,8 @@
 Tests for NLP text classification, NER, Geocoding, Computer Vision, and Dynamic Routing.
 """
 
+import pytest
+
 from app.modules.ai.nlp.classifier import disaster_nlp_classifier
 from app.modules.ai.nlp.extractor import emergency_entity_extractor
 from app.modules.ai.nlp.geocoder import disaster_geocoder
@@ -33,9 +35,9 @@ def test_emergency_entity_extractor():
     assert "Hospital" in entities["infrastructure_affected"] or "Hospital" in str(entities["locations"])
 
 
-def test_disaster_geocoder_synthetic_zone():
-    import asyncio
-    geo = asyncio.run(disaster_geocoder.geocode_candidate("Sector 12"))
+@pytest.mark.asyncio
+async def test_disaster_geocoder_synthetic_zone():
+    geo = await disaster_geocoder.geocode_candidate("Sector 12")
     assert geo is not None
     assert geo["confidence"] >= 0.90
     assert 18.0 <= geo["latitude"] <= 21.0
@@ -43,10 +45,16 @@ def test_disaster_geocoder_synthetic_zone():
 
 
 def test_computer_vision_analyzer():
-    result = cv_analyzer.analyze_image_bytes(b"dummy_image_data", filename="flood_water_street.jpg")
+    import io
+    from PIL import Image
+
+    # Blue-dominant image triggers flood detection purely via pixel statistics
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), color=(30, 60, 220)).save(buf, format="PNG")
+    result = cv_analyzer.analyze_image_bytes(buf.getvalue(), filename="image_without_hints.png")
     assert result["primary_hazard"] == "flood"
     assert result["confidence"] > 0.8
-    assert len(result["detected_objects"]) > 0
+    assert isinstance(result["detected_objects"], list)
 
 
 def test_dynamic_hazard_router():

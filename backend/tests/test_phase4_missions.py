@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.common.exceptions import ConflictException, ValidationException
 from app.modules.incident.models import Incident
 from app.modules.resource.enums import TeamStatus, VehicleType
-from app.modules.resource.models import RescueTeam
+from app.modules.resource.models import RescueTeam, ResourceAssignment
 from app.services.assignment_service import AssignmentService
 from app.services.geospatial_service import GeospatialService
 from app.services.response_scoring_service import ResponseScoringService
@@ -544,3 +544,287 @@ class TestMissionAPIEndpoints:
         )
         assert res_rec.status_code == 200
         assert "recommended_team" in res_rec.json() or "teams" in res_rec.json()
+
+    def test_sitrep_and_medevac_require_auth(self, client: TestClient, citizen_headers: dict, responder_headers: dict):
+        # 1. Unauthenticated requests return 401
+        res_sitrep_401 = client.post("/api/v1/missions/1/sitrep")
+        assert res_sitrep_401.status_code == 401
+
+        res_medevac_401 = client.post("/api/v1/missions/1/medevac")
+        assert res_medevac_401.status_code == 401
+
+        # 2. CITIZEN role (below RESPONDER) returns 403 Forbidden
+        res_sitrep_403 = client.post("/api/v1/missions/1/sitrep", headers=citizen_headers)
+        assert res_sitrep_403.status_code == 403
+
+        res_medevac_403 = client.post("/api/v1/missions/1/medevac", headers=citizen_headers)
+        assert res_medevac_403.status_code == 403
+
+        # 3. RESPONDER role is authorized (not 401 or 403)
+        res_sitrep_ok = client.post("/api/v1/missions/1/sitrep", headers=responder_headers)
+        assert res_sitrep_ok.status_code not in (401, 403)
+
+
+# ---------------------------------------------------------------------------
+# Test Group 7: N+1 Query Optimization for MissionService (F-08)
+# ---------------------------------------------------------------------------
+class TestMissionServiceNPlusOne:
+    def test_n_plus_one_mission_queries_constant(self, db: Session):
+        """
+        Verify that MissionService.get_active_missions executes a constant number
+        of SQL statements (exactly 1 query using joinedload) regardless of whether there is
+        1 mission or 100 missions in the database.
+        """
+        from sqlalchemy import event
+        from app.modules.resource.models import ResourceAssignment
+        from app.services.mission_service import MissionService
+
+        incident = Incident(
+            title="Batch Incident",
+            disaster_type="FIRE",
+            severity="HIGH",
+            status="ACTIVE",
+            latitude=30.7333,
+            longitude=76.7794,
+            reported_by=999,
+        )
+        team = RescueTeam(
+            team_name="Batch Team",
+            vehicle_type=VehicleType.AMBULANCE.value,
+            members=4,
+            status=TeamStatus.AVAILABLE.value,
+            latitude=30.7300,
+            longitude=76.7700,
+        )
+        db.add_all([incident, team])
+        db.commit()
+
+        # Seed 1 assignment
+        a1 = ResourceAssignment(
+            incident_id=incident.id,
+            team_id=team.id,
+            status="ASSIGNED",
+            dispatched_by=999,
+            distance_km=2.5,
+            estimated_arrival_minutes=5.0,
+        )
+        db.add(a1)
+        db.commit()
+
+        # Count all queries executed during get_active_missions
+        queries_1 = []
+
+        def count_queries_1(conn, cursor, statement, parameters, context, executemany):
+            queries_1.append(statement)
+
+        event.listen(db.bind, "before_cursor_execute", count_queries_1)
+        try:
+            db.expire_all()
+            missions_1 = MissionService.get_active_missions(db)
+            assert len(missions_1) >= 1
+        finally:
+            event.remove(db.bind, "before_cursor_execute", count_queries_1)
+
+        # Seed 99 more assignments (total 100)
+        more_assignments = [
+            ResourceAssignment(
+                incident_id=incident.id,
+                team_id=team.id,
+                status="ASSIGNED",
+                dispatched_by=999,
+                distance_km=2.5,
+                estimated_arrival_minutes=5.0,
+            )
+            for _ in range(99)
+        ]
+        db.add_all(more_assignments)
+        db.commit()
+
+        queries_100 = []
+
+        def count_queries_100(conn, cursor, statement, parameters, context, executemany):
+            queries_100.append(statement)
+
+        event.listen(db.bind, "before_cursor_execute", count_queries_100)
+        try:
+            db.expire_all()
+            missions_100 = MissionService.get_active_missions(db)
+            assert len(missions_100) >= 100
+        finally:
+            event.remove(db.bind, "before_cursor_execute", count_queries_100)
+
+        # Joinedload ensures exactly 1 SQL statement runs for 1 and 100 missions alike
+        assert len(queries_1) == 1
+        assert len(queries_100) == 1
+        assert len(queries_1) == len(queries_100)
+
+
+# ---------------------------------------------------------------------------
+# Test Group 8: Dynamic Medevac Coordinates (F-15)
+# ---------------------------------------------------------------------------
+class TestMedevacCoordinates:
+    def test_medevac_404_for_missing_mission(self, client: TestClient, responder_headers: dict):
+        res = client.post("/api/v1/missions/999999/medevac", headers=responder_headers)
+        assert res.status_code == 404
+
+    def test_medevac_404_for_missing_incident_coordinates(
+        self, client: TestClient, db: Session, responder_headers: dict
+    ):
+        team = RescueTeam(
+            team_name="Medevac Team 1",
+            vehicle_type=VehicleType.AMBULANCE.value,
+            members=4,
+            status="AVAILABLE",
+            latitude=30.73,
+            longitude=76.77,
+        )
+        db.add(team)
+        db.commit()
+
+        # Assignment with nonexistent incident (incident is None)
+        assignment = ResourceAssignment(
+            incident_id=999999,
+            team_id=team.id,
+            status="ASSIGNED",
+            dispatched_by=999,
+        )
+        db.add(assignment)
+        db.commit()
+
+        res = client.post(f"/api/v1/missions/{assignment.id}/medevac", headers=responder_headers)
+        assert res.status_code == 404
+
+    def test_medevac_coordinates_differ_by_incident_location(
+        self, client: TestClient, db: Session, responder_headers: dict
+    ):
+        from app.modules.hospital.models import Hospital
+
+        # Seed two distinct hospitals with ICU capacity
+        hosp_north = Hospital(
+            name="North General Hospital",
+            total_beds=100,
+            available_beds=50,
+            icu_capacity=20,
+            available_icu=10,
+            is_operational=True,
+            latitude=30.8000,
+            longitude=76.7500,
+        )
+        hosp_south = Hospital(
+            name="South Regional Medical Center",
+            total_beds=100,
+            available_beds=50,
+            icu_capacity=20,
+            available_icu=10,
+            is_operational=True,
+            latitude=30.6000,
+            longitude=76.8500,
+        )
+        db.add_all([hosp_north, hosp_south])
+        db.commit()
+
+        # Seed Incident 1 near North Hospital
+        inc1 = Incident(
+            title="North Fire",
+            disaster_type="FIRE",
+            severity="HIGH",
+            status="ACTIVE",
+            latitude=30.7950,
+            longitude=76.7520,
+            reported_by=999,
+        )
+        # Seed Incident 2 near South Hospital (disaster_type ACCIDENT)
+        inc2 = Incident(
+            title="South Accident",
+            disaster_type="ACCIDENT",
+            severity="HIGH",
+            status="ACTIVE",
+            latitude=30.6050,
+            longitude=76.8480,
+            reported_by=999,
+        )
+        team = RescueTeam(
+            team_name="Medevac Unit",
+            vehicle_type=VehicleType.AMBULANCE.value,
+            members=4,
+            status="AVAILABLE",
+            latitude=30.7000,
+            longitude=76.8000,
+        )
+        db.add_all([inc1, inc2, team])
+        db.commit()
+
+        a1 = ResourceAssignment(
+            incident_id=inc1.id, team_id=team.id, status="ASSIGNED", dispatched_by=999
+        )
+        a2 = ResourceAssignment(
+            incident_id=inc2.id, team_id=team.id, status="ASSIGNED", dispatched_by=999
+        )
+        db.add_all([a1, a2])
+        db.commit()
+
+        res1 = client.post(f"/api/v1/missions/{a1.id}/medevac", headers=responder_headers)
+        res2 = client.post(f"/api/v1/missions/{a2.id}/medevac", headers=responder_headers)
+
+        assert res1.status_code == 200
+        assert res2.status_code == 200
+
+        data1 = res1.json()
+        data2 = res2.json()
+
+        assert data1["success"] is True
+        assert data2["success"] is True
+
+        # Selected primary hospital must differ based on incident location proximity
+        assert data1["selected_hospital"]["hospital_name"] == "North General Hospital"
+        assert data2["selected_hospital"]["hospital_name"] == "South Regional Medical Center"
+        assert data1["selected_hospital"]["hospital_id"] != data2["selected_hospital"]["hospital_id"]
+
+    def test_all_assignment_statuses_allowed_by_constraint(self, db: Session):
+        """
+        Verify that every status defined in AssignmentStatus enum can be written
+        to the database without violating constraints.
+        """
+        from app.modules.resource.enums import AssignmentStatus
+
+        inc = Incident(
+            title="Constraint Validation Incident",
+            disaster_type="FIRE",
+            severity="MEDIUM",
+            status="ACTIVE",
+            latitude=30.7333,
+            longitude=76.7794,
+            reported_by=999,
+        )
+        team = RescueTeam(
+            team_name="Status Validator Team",
+            vehicle_type=VehicleType.FIRE_TRUCK.value,
+            members=4,
+            status="AVAILABLE",
+            latitude=30.7333,
+            longitude=76.7794,
+        )
+        db.add_all([inc, team])
+        db.commit()
+
+        # Test every valid status in the enum
+        for status_enum in AssignmentStatus:
+            assignment = ResourceAssignment(
+                incident_id=inc.id,
+                team_id=team.id,
+                dispatched_by=999,
+                status=status_enum.value,
+            )
+            db.add(assignment)
+            db.commit()
+            db.refresh(assignment)
+            assert assignment.status == status_enum.value
+
+            # Also verify update transitions
+            assignment.status = AssignmentStatus.COMPLETED.value
+            db.commit()
+            db.refresh(assignment)
+            assert assignment.status == "COMPLETED"
+
+
+

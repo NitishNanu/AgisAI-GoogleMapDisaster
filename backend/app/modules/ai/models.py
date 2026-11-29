@@ -52,9 +52,13 @@ class AIDecision(Base, TimestampMixin):
         ),
         Index("ix_ai_decisions_status", "status"),
         Index("ix_ai_decisions_type", "decision_type"),
-        Index("ix_ai_decisions_incident", "incident_id"),
+        Index("ix_ai_decisions_incident_id", "incident_id"),
+        Index("ix_ai_decisions_resource_id", "resource_id"),
+        Index("ix_ai_decisions_hospital_id", "hospital_id"),
         Index("ix_ai_decisions_uuid", "decision_uuid", unique=True),
         Index("ix_ai_decisions_created_at", "created_at"),
+        Index("ix_ai_decisions_status_incident", "status", "incident_id"),
+        Index("ix_ai_decisions_incident_resource_hospital", "incident_id", "resource_id", "hospital_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True, autoincrement=True)
@@ -79,6 +83,11 @@ class AIDecision(Base, TimestampMixin):
 
     resource_id: Mapped[int | None] = mapped_column(
         ForeignKey("rescue_teams.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    hospital_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hospitals.id", ondelete="SET NULL"),
         nullable=True,
     )
 
@@ -177,6 +186,11 @@ class AIDecisionCandidate(Base, TimestampMixin):
         nullable=True,
     )
 
+    hospital_id: Mapped[int | None] = mapped_column(
+        ForeignKey("hospitals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     eta_minutes: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
 
     distance_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -262,3 +276,38 @@ class AIDecisionEvent(Base, TimestampMixin):
     # Relationships
     decision = relationship("AIDecision", back_populates="events")
     user = relationship("User", foreign_keys=[user_id], lazy="joined")
+
+
+class BlackboardMessage(Base, TimestampMixin):
+    """
+    Append-only blackboard message exchanged between deterministic rule-based agents
+    during multi-agent incident resolution deliberation.
+    """
+
+    __tablename__ = "blackboard_messages"
+
+    __table_args__ = (
+        Index("ix_blackboard_messages_incident_id", "incident_id"),
+        Index("ix_blackboard_messages_round", "incident_id", "round_number"),
+        Index("ix_blackboard_messages_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True, autoincrement=True)
+
+    incident_id: Mapped[int] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    agent_name: Mapped[str] = mapped_column(String(50), nullable=False)
+
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    message_type: Mapped[str] = mapped_column(String(50), nullable=False)
+
+    content: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+    status: Mapped[str] = mapped_column(String(50), nullable=False, default="POSTED")
+
+    incident = relationship("Incident", foreign_keys=[incident_id], lazy="joined")
+

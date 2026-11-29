@@ -17,6 +17,7 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { destinationPoint } from "../../utils/geoUtils";
 
 // Fix default leaflet icons
 delete L.Icon.Default.prototype._getIconUrl;
@@ -82,7 +83,7 @@ const icons = {
     buildingDamaged: createCustomIcon("🏚️", "bg-damaged"),
 };
 
-function RouteLine({ geometry, color = "#2563eb" }) {
+function RouteLine({ geometry, color = "#2563eb", dashArray = null, weight = 6 }) {
     if (!geometry || !geometry.coordinates || geometry.coordinates.length === 0) {
         return null;
     }
@@ -97,9 +98,9 @@ function RouteLine({ geometry, color = "#2563eb" }) {
             positions={positions}
             pathOptions={{
                 color: color,
-                weight: 6,
+                weight: weight,
                 opacity: 0.9,
-                dashArray: null
+                dashArray: dashArray
             }}
         />
     );
@@ -209,6 +210,103 @@ export function DisasterMap({
                 </button>
             </div>
 
+            {/* Route status badges */}
+            {activeRoute && (activeRoute.route_status === "rerouted" || activeRoute.route_status === "detour") && (
+                <div
+                    className="route-detour-badge"
+                    data-testid="route-detour-badge"
+                    style={{
+                        position: "absolute",
+                        top: "70px",
+                        left: "20px",
+                        zIndex: 1000,
+                        background: "rgba(15, 23, 42, 0.92)",
+                        border: "1px solid #10b981",
+                        borderRadius: "8px",
+                        padding: "8px 12px",
+                        color: "#f8fafc",
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.3)",
+                    }}
+                >
+                    <span style={{ color: "#10b981", fontSize: "14px" }}>🛡️</span>
+                    <div>
+                        <div style={{ fontWeight: 600, color: "#10b981" }}>Hazard Detour Active (Rerouted)</div>
+                        <div style={{ color: "#94a3b8", fontSize: "11px" }}>
+                            +{((activeRoute.extra_distance_m || 0) / 1000).toFixed(1)} km (+{Math.round((activeRoute.extra_eta_s || 0) / 60)} min)
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {activeRoute && activeRoute.route_status === "no_safe_route" && (
+                <div
+                    className="route-danger-badge"
+                    data-testid="route-no-safe-route-badge"
+                    style={{
+                        position: "absolute",
+                        top: "70px",
+                        left: "20px",
+                        zIndex: 1000,
+                        background: "rgba(153, 27, 27, 0.95)",
+                        border: "1px solid #ef4444",
+                        borderRadius: "8px",
+                        padding: "8px 12px",
+                        color: "#f8fafc",
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.4)",
+                    }}
+                >
+                    <span style={{ fontSize: "16px" }}>⛔</span>
+                    <div>
+                        <div style={{ fontWeight: 700, color: "#fecaca" }}>No Safe Route Available</div>
+                        <div style={{ color: "#fca5a5", fontSize: "11px" }}>
+                            All candidate corridors cross active hazard zones or blocked roads.
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {activeRoute && activeRoute.route_status === "unverified" && (
+                <div
+                    className="route-unverified-badge"
+                    data-testid="route-unverified-badge"
+                    style={{
+                        position: "absolute",
+                        top: "70px",
+                        left: "20px",
+                        zIndex: 1000,
+                        background: "rgba(180, 83, 9, 0.92)",
+                        border: "1px solid #f59e0b",
+                        borderRadius: "8px",
+                        padding: "8px 12px",
+                        color: "#f8fafc",
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.3)",
+                    }}
+                >
+                    <span style={{ fontSize: "14px" }}>⚠️</span>
+                    <div>
+                        <div style={{ fontWeight: 600, color: "#fef3c7" }}>Unverified Route (Haversine Estimate)</div>
+                        <div style={{ color: "#fde68a", fontSize: "11px" }}>
+                            OSRM routing engine unreachable; using heuristic fallback.
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <MapContainer
                 center={defaultPosition}
                 zoom={12}
@@ -226,9 +324,35 @@ export function DisasterMap({
                 />
 
                 {/* ================================================= */}
-                {/* ACTIVE DISPATCH ROUTE POLYLINE */}
+                {/* ACTIVE DISPATCH / EVACUATION ROUTE POLYLINE */}
                 {/* ================================================= */}
-                {activeRoute && <RouteLine geometry={activeRoute.geometry} color="#38bdf8" />}
+                {activeRoute && (
+                    <>
+                        {/* Original blocked route rendered in dashed red when rerouted or impassable */}
+                        {(activeRoute.route_status === "rerouted" || activeRoute.route_status === "detour" || activeRoute.route_status === "no_safe_route") && activeRoute.original_route_geometry && (
+                            <RouteLine
+                                geometry={activeRoute.original_route_geometry}
+                                color="#ef4444"
+                                dashArray="6, 8"
+                                weight={4}
+                            />
+                        )}
+                        {/* Safe route: solid emerald for rerouted, amber for unverified, sky-blue for clear */}
+                        {activeRoute.geometry && (
+                            <RouteLine
+                                geometry={activeRoute.geometry}
+                                color={
+                                    (activeRoute.route_status === "rerouted" || activeRoute.route_status === "detour")
+                                        ? "#10b981"
+                                        : activeRoute.route_status === "unverified"
+                                        ? "#f59e0b"
+                                        : "#38bdf8"
+                                }
+                                weight={6}
+                            />
+                        )}
+                    </>
+                )}
 
                 {/* ================================================= */}
                 {/* ROAD NETWORK & TRAFFIC SEGMENTS */}
@@ -267,43 +391,87 @@ export function DisasterMap({
                 {/* ================================================= */}
                 {/* PREDICTIVE FORECAST ENVELOPES (+5m, +15m, +30m, +60m) */}
                 {/* ================================================= */}
-                {layers.forecasts && forecastData?.fire_spread && forecastData.fire_spread.map((fire) => (
-                    <React.Fragment key={`forecast-fire-${fire.incident_id}`}>
-                        {fire.zones && fire.zones.map((zone) => {
-                            const horizonColor =
-                                zone.horizon_minutes === 5 ? "#eab308" :
-                                zone.horizon_minutes === 15 ? "#f97316" :
-                                zone.horizon_minutes === 30 ? "#ef4444" : "#b91c1c";
-                            const opacity = Math.max(0.08, 0.25 - (zone.horizon_minutes * 0.002));
+                {layers.forecasts && forecastData?.fire_spread && forecastData.fire_spread.map((fire) => {
+                    const center = [fire.center_latitude, fire.center_longitude];
+                    const maxRadius = fire.zones && fire.zones.length > 0 ? Math.max(...fire.zones.map(z => z.radius_meters || 0)) : 1000;
+                    const vectorLength = Math.max(maxRadius * 1.25, 1200);
+                    const spreadDir = fire.spread_direction_degrees ?? 0;
+                    const destPoint = destinationPoint(fire.center_latitude, fire.center_longitude, spreadDir, vectorLength);
+                    const arrowLeft = destinationPoint(destPoint[0], destPoint[1], (spreadDir + 150) % 360, Math.min(vectorLength * 0.15, 300));
+                    const arrowRight = destinationPoint(destPoint[0], destPoint[1], (spreadDir - 150 + 360) % 360, Math.min(vectorLength * 0.15, 300));
 
-                            return (
-                                <Circle
-                                    key={`fire-zone-${fire.incident_id}-${zone.horizon_minutes}`}
-                                    center={[fire.center_latitude, fire.center_longitude]}
-                                    radius={zone.radius_meters}
-                                    pathOptions={{
-                                        color: horizonColor,
-                                        fillColor: horizonColor,
-                                        fillOpacity: opacity,
-                                        weight: 2,
-                                        dashArray: "6, 6"
-                                    }}
-                                >
-                                    <Popup>
-                                        <div className="map-popup-card">
-                                            <h4>🔥 Fire Spread Forecast (+{zone.horizon_minutes}m)</h4>
-                                            <p><strong>Projected Radius:</strong> {(zone.radius_meters / 1000).toFixed(2)} km</p>
-                                            <p><strong>Risk Level:</strong> <span className={`badge-mini ${zone.risk_level?.toLowerCase() || 'high'}`}>{zone.risk_level}</span></p>
-                                            <p><strong>Population Impact:</strong> ~{zone.estimated_population_impact} citizens</p>
-                                            <p><strong>Propagation Speed:</strong> {fire.spread_velocity_kmh} km/h (dir: {fire.spread_direction_degrees}°)</p>
-                                            <p><strong>Source:</strong> SIMULATION + ML</p>
-                                        </div>
-                                    </Popup>
-                                </Circle>
-                            );
-                        })}
-                    </React.Fragment>
-                ))}
+                    return (
+                        <React.Fragment key={`forecast-fire-${fire.incident_id}`}>
+                            {/* Downwind Fire Spread Propagation Vector (Task 3.6) */}
+                            {fire.spread_direction_degrees !== undefined && (
+                                <>
+                                    <Polyline
+                                        key={`fire-vector-main-${fire.incident_id}`}
+                                        positions={[center, destPoint]}
+                                        pathOptions={{
+                                            color: "#ff3300",
+                                            weight: 4,
+                                            opacity: 0.9,
+                                            dashArray: "8, 6"
+                                        }}
+                                    >
+                                        <Popup>
+                                            <div className="map-popup-card">
+                                                <h4>🔥 Downwind Fire Spread Vector</h4>
+                                                <p><strong>Propagation Direction:</strong> {spreadDir}°</p>
+                                                <p><strong>Propagation Speed:</strong> {fire.spread_velocity_kmh || "—"} km/h</p>
+                                                <p><strong>Estimated Vector Reach:</strong> {(vectorLength / 1000).toFixed(2)} km</p>
+                                            </div>
+                                        </Popup>
+                                    </Polyline>
+                                    <Polyline
+                                        key={`fire-vector-arrow-${fire.incident_id}`}
+                                        positions={[arrowLeft, destPoint, arrowRight]}
+                                        pathOptions={{
+                                            color: "#ff3300",
+                                            weight: 4,
+                                            opacity: 0.9
+                                        }}
+                                    />
+                                </>
+                            )}
+
+                            {fire.zones && fire.zones.map((zone) => {
+                                const horizonColor =
+                                    zone.horizon_minutes === 5 ? "#eab308" :
+                                    zone.horizon_minutes === 15 ? "#f97316" :
+                                    zone.horizon_minutes === 30 ? "#ef4444" : "#b91c1c";
+                                const opacity = Math.max(0.08, 0.25 - (zone.horizon_minutes * 0.002));
+
+                                return (
+                                    <Circle
+                                        key={`fire-zone-${fire.incident_id}-${zone.horizon_minutes}`}
+                                        center={[fire.center_latitude, fire.center_longitude]}
+                                        radius={zone.radius_meters}
+                                        pathOptions={{
+                                            color: horizonColor,
+                                            fillColor: horizonColor,
+                                            fillOpacity: opacity,
+                                            weight: 2,
+                                            dashArray: "6, 6"
+                                        }}
+                                    >
+                                        <Popup>
+                                            <div className="map-popup-card">
+                                                <h4>🔥 Fire Spread Forecast (+{zone.horizon_minutes}m)</h4>
+                                                <p><strong>Projected Radius:</strong> {(zone.radius_meters / 1000).toFixed(2)} km</p>
+                                                <p><strong>Risk Level:</strong> <span className={`badge-mini ${zone.risk_level?.toLowerCase() || 'high'}`}>{zone.risk_level}</span></p>
+                                                <p><strong>Population Impact:</strong> ~{zone.estimated_population_impact} citizens</p>
+                                                <p><strong>Propagation Speed:</strong> {fire.spread_velocity_kmh} km/h (dir: {fire.spread_direction_degrees}°)</p>
+                                                <p><strong>Source:</strong> SIMULATION + ML</p>
+                                            </div>
+                                        </Popup>
+                                    </Circle>
+                                );
+                            })}
+                        </React.Fragment>
+                    );
+                })}
 
                 {/* ================================================= */}
                 {/* DISASTER ZONES & RADIUS CIRCLES */}

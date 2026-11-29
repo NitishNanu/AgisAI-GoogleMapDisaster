@@ -11,8 +11,13 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.common.exceptions import EntityNotFoundException
 from app.core.database.session import get_db
+from app.core.security.jwt import RequireRole
 from app.modules.ai.providers.ollama_provider import ollama_provider
+from app.modules.auth.models import User
+from app.modules.hospital.repository import HospitalRepository
+from app.modules.resource.models import ResourceAssignment
 from app.services.mission_service import MissionService
 
 router = APIRouter(prefix="/missions", tags=["Mission Control"])
@@ -43,7 +48,11 @@ def get_missions(
 
 
 @router.post("/{assignment_id}/sitrep")
-async def generate_sitrep(assignment_id: str, db: Session = Depends(get_db)):
+async def generate_sitrep(
+    assignment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER", "MEDIC", "RESPONDER"])),
+):
     # Mock mission data retrieval
     mission = MissionService.get_mission_by_id(db, assignment_id)
     if not mission:
@@ -93,51 +102,32 @@ async def generate_sitrep(assignment_id: str, db: Session = Depends(get_db)):
     }
 
 @router.post("/{assignment_id}/medevac")
-def get_medevac_plan(assignment_id: str, db: Session = Depends(get_db)):
-    # Execute PostGIS query to find the nearest hospital with available ICU beds within 50km
-    query = text("""
-        SELECT
-            id,
-            name,
-            trauma_level,
-            available_beds,
-            available_icu_beds as icu_beds_available,
-            ST_Distance(
-                ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
-                location::geography
-            ) / 1000.0 as distance_km
-        FROM hospitals
-        WHERE is_operational = true
-          AND available_icu_beds > 0
-          AND ST_DWithin(
-              ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
-              location::geography,
-              50000
-          )
-        ORDER BY distance_km ASC
-        LIMIT 3
-    """)
+def get_medevac_plan(
+    assignment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER", "MEDIC", "RESPONDER"])),
+):
+    try:
+        aid = int(assignment_id)
+    except (ValueError, TypeError):
+        raise EntityNotFoundException("ResourceAssignment", assignment_id)
 
-    # Mock incident coordinates for routing
-    incident_lon, incident_lat = 76.7794, 30.7333
+    assignment = db.query(ResourceAssignment).filter(ResourceAssignment.id == aid).first()
+    if not assignment:
+        raise EntityNotFoundException("ResourceAssignment", aid)
 
-    result = db.execute(query, {"lon": incident_lon, "lat": incident_lat}).fetchall()
+    if not assignment.incident or assignment.incident.longitude is None or assignment.incident.latitude is None:
+        raise EntityNotFoundException("Incident location for mission", aid)
 
-    if not result:
+    incident_lon = float(assignment.incident.longitude)
+    incident_lat = float(assignment.incident.latitude)
+
+    # Find nearest hospitals with ICU beds using repository (PostGIS with Haversine fallback)
+    repo = HospitalRepository(db)
+    hospitals = repo.find_nearest_with_icu(lon=incident_lon, lat=incident_lat, max_distance_meters=50000.0, limit=3)
+
+    if not hospitals:
         return {"success": False, "message": "No hospitals with ICU beds found within 50km."}
-
-    # OSRM Route ETA calculation (simulated here)
-    hospitals = []
-    for r in result:
-        hospitals.append({
-            "hospital_id": r.id,
-            "hospital_name": r.name,
-            "trauma_level": r.trauma_level,
-            "available_beds": r.available_beds,
-            "icu_beds_available": r.icu_beds_available,
-            "distance_km": round(r.distance_km, 2),
-            "eta_minutes": round((r.distance_km / 50.0) * 60, 1) # assuming 50km/h avg speed
-        })
 
     primary = hospitals[0]
     alternatives = hospitals[1:]
@@ -147,14 +137,18 @@ def get_medevac_plan(assignment_id: str, db: Session = Depends(get_db)):
         import asyncio
 
         from app.core.websocket.manager import ws_manager
-        asyncio.create_task(
-            ws_manager.broadcast_to_channel("missions", "MEDEVAC_ROUTED", {
-                "assignment_id": assignment_id,
-                "hospital_id": primary["hospital_id"],
-                "distance_km": primary["distance_km"],
-                "eta_minutes": primary["eta_minutes"]
-            })
-        )
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                ws_manager.broadcast_to_channel("missions", "MEDEVAC_ROUTED", {
+                    "assignment_id": assignment_id,
+                    "hospital_id": primary["hospital_id"],
+                    "distance_km": primary["distance_km"],
+                    "eta_minutes": primary["eta_minutes"]
+                })
+            )
+        except RuntimeError:
+            pass
     except Exception:
         pass
 

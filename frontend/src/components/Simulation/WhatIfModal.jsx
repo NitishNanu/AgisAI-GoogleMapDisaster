@@ -147,49 +147,80 @@ export function WhatIfModal({ isOpen, onClose }) {
 
                     {/* COMPARATIVE RESULTS */}
                     {result && (
-                        <div className="whatif-results-section">
+                        <div className="whatif-results-section" data-testid="whatif-results">
                             <h3>📊 Comparative Analysis Outcome</h3>
 
-                            <div className="comparison-cards-grid">
-                                <div className="result-card baseline">
-                                    <h4>📍 Baseline (No Intervention)</h4>
-                                    <div className="metric-row">
-                                        <span>Safe Citizens:</span>
-                                        <strong>{result.baseline_outcome?.safe_citizens ?? 92}</strong>
-                                    </div>
-                                    <div className="metric-row">
-                                        <span>Injured Citizens:</span>
-                                        <strong className="text-danger">{result.baseline_outcome?.injured_citizens ?? 18}</strong>
-                                    </div>
-                                    <div className="metric-row">
-                                        <span>Endangered:</span>
-                                        <strong>{result.baseline_outcome?.endangered_citizens ?? 40}</strong>
-                                    </div>
-                                </div>
+                            {(() => {
+                                const baseline = result.baseline_scenario || result.baseline_outcome || null;
+                                const intervened = result.intervened_scenario || result.intervened_outcome || null;
 
-                                <div className="result-card intervened">
-                                    <h4>✨ With {strategy.replace(/_/g, " ")}</h4>
-                                    <div className="metric-row">
-                                        <span>Safe Citizens:</span>
-                                        <strong className="text-success">{result.intervened_outcome?.safe_citizens ?? 132}</strong>
-                                    </div>
-                                    <div className="metric-row">
-                                        <span>Injured Citizens:</span>
-                                        <strong className="text-success">{result.intervened_outcome?.injured_citizens ?? 4}</strong>
-                                    </div>
-                                    <div className="metric-row">
-                                        <span>Endangered:</span>
-                                        <strong>{result.intervened_outcome?.endangered_citizens ?? 14}</strong>
-                                    </div>
-                                </div>
-                            </div>
+                                if (!baseline && !intervened) {
+                                    return (
+                                        <div className="whatif-empty-state" data-testid="whatif-no-data" style={{ padding: "20px", textAlign: "center", color: "var(--text-muted, #94a3b8)" }}>
+                                            ⚠️ Comparative simulation outcome data unavailable from backend engine.
+                                        </div>
+                                    );
+                                }
 
-                            <div className="whatif-recommendation-box">
-                                <strong>💡 AI Strategy Assessment:</strong>
-                                <p>
-                                    Implementing this intervention is projected to reduce civilian casualties by over <strong>75%</strong> and accelerate safe shelter arrivals across all city sectors.
-                                </p>
-                            </div>
+                                const getSafe = (o) => o?.final_safe_citizens ?? o?.safe_citizens ?? "—";
+                                const getInjured = (o) => o?.final_casualties ?? o?.injured_citizens ?? "—";
+                                const getEndangered = (o) => o?.endangered_citizens ?? (o?.timeline?.[o?.timeline?.length - 1]?.endangered_citizens) ?? "—";
+
+                                return (
+                                    <>
+                                        <div className="comparison-cards-grid">
+                                            <div className="result-card baseline">
+                                                <h4>📍 Baseline (No Intervention)</h4>
+                                                <div className="metric-row">
+                                                    <span>Safe Citizens:</span>
+                                                    <strong>{getSafe(baseline)}</strong>
+                                                </div>
+                                                <div className="metric-row">
+                                                    <span>Injured Citizens:</span>
+                                                    <strong className="text-danger">{getInjured(baseline)}</strong>
+                                                </div>
+                                                <div className="metric-row">
+                                                    <span>Endangered:</span>
+                                                    <strong>{getEndangered(baseline)}</strong>
+                                                </div>
+                                            </div>
+
+                                            <div className="result-card intervened">
+                                                <h4>✨ With {strategy.replace(/_/g, " ")}</h4>
+                                                <div className="metric-row">
+                                                    <span>Safe Citizens:</span>
+                                                    <strong className="text-success">{getSafe(intervened)}</strong>
+                                                </div>
+                                                <div className="metric-row">
+                                                    <span>Injured Citizens:</span>
+                                                    <strong className="text-success">{getInjured(intervened)}</strong>
+                                                </div>
+                                                <div className="metric-row">
+                                                    <span>Endangered:</span>
+                                                    <strong>{getEndangered(intervened)}</strong>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="whatif-recommendation-box">
+                                            <strong>💡 AI Strategy Assessment:</strong>
+                                            {result.executive_recommendation ? (
+                                                <p>{result.executive_recommendation}</p>
+                                            ) : result.casualty_reduction_percentage !== undefined ? (
+                                                <p>
+                                                    Implementing this intervention is projected to reduce civilian casualties by{" "}
+                                                    <strong>{typeof result.casualty_reduction_percentage === "number" ? result.casualty_reduction_percentage.toFixed(1) : result.casualty_reduction_percentage}%</strong>
+                                                    {result.casualty_reduction_count != null ? ` (saving ${result.casualty_reduction_count} citizens)` : ""}.
+                                                </p>
+                                            ) : (
+                                                <p style={{ color: "var(--text-muted, #94a3b8)", marginTop: "4px" }}>
+                                                    Simulation completed. Review individual scenario metrics above.
+                                                </p>
+                                            )}
+                                        </div>
+                                    </>
+                                );
+                            })()}
                         </div>
                     )}
                 </div>

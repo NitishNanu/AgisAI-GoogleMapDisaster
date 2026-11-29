@@ -26,13 +26,13 @@
 
 ---
 
-## 🤖 Priority 6: Multi-Agent System Architecture (Upcoming)
+## 🤖 Multi-Agent System Architecture (Deterministic Rule-Based Blackboard)
 
-The platform is transitioning to a **Multi-Agent System** where each operational role is paired with an AI agent. These agents coordinate through typed messages, share a global blackboard, and can operate under variable autonomy levels.
+The platform provides a **Multi-Agent Blackboard System** where operational roles coordinate via deterministic domain agents. These agents communicate through typed messages, share a global blackboard, and operate under human supervision:
 
-- **Human-in-the-Loop:** Admins assign roles. Agents function under specific Autonomy levels (OFF, ADVISE, SUPERVISED, AUTONOMOUS).
-- **Core Agents:** Orchestrator (Coordinates), Commander (Strategic), Dispatcher (Tactical), Medic (Triage), Responder (Field Ops), Intel (Data), PublicInfo (Comms), ScenarioDirector (Simulations).
-- **Agent API & Event Bus:** Agents communicate via an in-process bus and Redis streams, interacting through a unified Agent API.
+- **Human-in-the-Loop:** Humans retain ultimate operational control; agents post deterministic proposals and alerts to the shared blackboard for commander review.
+- **Specialized Agents:** Commander Agent (Strategic goals), Geospatial Agent (Dynamic corridors and hazard buffer zones), Logistics Agent (Hospital bed/ICU matching and team dispatch), Medical Agent (Triage escalation), Public Info Agent (Evacuation announcements).
+- **Agent API & Event Bus:** Agents communicate via an in-process blackboard and Redis streams, interacting through a unified Agent API.
 
 ---
 
@@ -120,18 +120,20 @@ The **AI Decision Engine** determines the mathematically optimal emergency respo
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Clean-Clone Local Quickstart
+
+AegisAI is built for complete local development. No Docker, Kubernetes, Nginx, or cloud accounts are required.
 
 ### Prerequisites
-- **Python**: `3.10`
-- **Node.js**: `v18+` or `v20+`
-- **PostgreSQL**: `15+` with `PostGIS` extension.
-- **Ollama**: (Optional) running `llama3.2:3b`.
+- **Python**: `3.10` (`python --version`)
+- **Node.js**: `v18+` or `v20+` (`node -v`)
+- **PostgreSQL**: `17+` with `PostGIS 3+` extension
+- **Ollama**: (Optional) `ollama run llama3.2:3b`
 
 ---
 
-### 1. Database Setup
-Create a PostgreSQL database named `rescuenet`:
+### Step 1: Database Setup
+Connect to your local PostgreSQL instance as a superuser and create the database with PostGIS:
 ```sql
 CREATE DATABASE rescuenet;
 \c rescuenet
@@ -140,54 +142,69 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 
 ---
 
-### 2. Backend Setup
+### Step 2: Backend Setup & Migrations
 
-1. **Activate Python environment & install dependencies**:
-   ```bash
+1. **Install Python Dependencies**:
+   ```powershell
+   pip install -r backend/requirements.txt
+   ```
+
+2. **Configure Environment Variables**:
+   Copy `.env.example` to `.env` in the project root:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+   *(Ensure `SECRET_KEY`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` match your local PostgreSQL configuration).*
+
+3. **Apply Database Migrations**:
+   ```powershell
    cd backend
-   pip install -r requirements.txt
-   ```
-
-2. **Configure Environment**:
-   Copy `.env.example` to `.env` and set `SEED_ADMIN_PASSWORD`, `SEED_COMMANDER_PASSWORD`, etc.
-
-3. **Apply Alembic Migrations**:
-   ```bash
    alembic upgrade head
+   cd ..
    ```
 
-4. **Seed the database (Development Only)**:
-   Ensure `ENVIRONMENT=development` and run:
-   ```bash
-   python seed_data.py
+4. **Seed Demonstration Data (Development Only)**:
+   ```powershell
+   python scripts/seed_demo.py
    ```
+   *Seeds test incidents, Sector 17 hazard perimeters, rescue units, hospitals, and demo users.*
 
-5. **Start FastAPI Backend**:
-   ```bash
-   uvicorn app.main:app --reload --port 8000
+5. **Start FastAPI Backend Server**:
+   ```powershell
+   python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
    ```
-   - Interactive Swagger API Docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+   - REST API & Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+   - Health Probe: [http://127.0.0.1:8000/api/v1/health](http://127.0.0.1:8000/api/v1/health)
 
 ---
 
-### 3. Frontend Setup
+### Step 3: Frontend Setup & Dev Server
 
-1. **Navigate to the frontend directory**:
-   ```bash
+1. **Install Dependencies & Launch Vite Dev Server**:
+   ```powershell
    cd frontend
    npm install
    npm run dev
    ```
-   - Access the dashboard at [http://localhost:5173](http://localhost:5173)
+   - Access Mission Control Dashboard: [http://127.0.0.1:5173](http://127.0.0.1:5173)
 
 ---
 
-## 🧪 Testing Suite & Quality Assurance
+### Step 4: Quality Assurance & Automated Test Suite
 
-Run the test suite (requires `SECRET_KEY` in env):
-```bash
-cd backend
-pytest -v
+Run the full automated test suite to confirm complete platform integrity:
+```powershell
+# 1. Run all 324 backend tests (SQLite in-memory test isolation)
+pytest backend -q --timeout=30
+
+# 2. Run live PostGIS spatial query test against real PostgreSQL
+pytest backend/tests/test_spatial_repository.py -m postgis -v
+
+# 3. Run all 92 frontend Vitest tests
+npm --prefix frontend test -- --run
+
+# 4. Verify production bundle build
+npm --prefix frontend run build
 ```
 
 ---

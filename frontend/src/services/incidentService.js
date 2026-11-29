@@ -124,6 +124,32 @@ export const incidentService = {
     async getHazardEnvelope(incidentId) {
         const response = await api.post(`/agents/incident/${incidentId}/hazard-envelope`);
         return response.data?.data || null;
+    },
+
+    /**
+     * Export ICS-201 / ICS-204 Incident Report as PDF
+     * GET /api/v1/incidents/{id}/report.pdf
+     */
+    async exportIncidentPdf(incidentId) {
+        const response = await api.get(`/incidents/${incidentId}/report.pdf`, {
+            responseType: "blob"
+        });
+        return response.data;
+    },
+
+    /**
+     * Download ICS-201 / ICS-204 Incident Report PDF in browser
+     */
+    async downloadIncidentPdf(incidentId, filename = null) {
+        const blob = await this.exportIncidentPdf(incidentId);
+        const url = window.URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", filename || `Incident_${incidentId}_Report.pdf`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
     }
 };
 

@@ -23,6 +23,8 @@ export const updateDisaster = (id, data) => incidentService.updateIncident(id, d
 export const getNearestRescueTeam = (disasterId) => incidentService.getNearestRescueTeam(disasterId);
 export const getRecommendedRescueTeams = (disasterId, limit = 5) => incidentService.getRecommendedRescueTeams(disasterId, limit);
 export const getRouteToRescueTeam = (disasterId, teamId) => incidentService.getRouteToRescueTeam(disasterId, teamId);
+export const exportIncidentPdf = (id) => incidentService.exportIncidentPdf(id);
+export const downloadIncidentPdf = (id, filename) => incidentService.downloadIncidentPdf(id, filename);
 
 // ============================================================
 // MISSIONS & ASSIGNMENTS

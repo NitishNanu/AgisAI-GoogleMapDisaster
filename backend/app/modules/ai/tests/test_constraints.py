@@ -128,7 +128,7 @@ def test_hospital_capacity_constraint(
     passed, reason = constraint.evaluate(base_incident, base_ambulance, full_icu, [])
     assert passed is False
     assert reason is not None
-    assert "no available ICU beds" in reason
+    assert "lacks ICU beds" in reason
 
     closed_hosp = base_hospital.model_copy(update={"is_operational": False})
     passed, reason = constraint.evaluate(base_incident, base_ambulance, closed_hosp, [])
@@ -150,7 +150,7 @@ def test_energy_level_constraint(
     passed, reason = constraint.evaluate(base_incident, low_fuel, None, [])
     assert passed is False
     assert reason is not None
-    assert "fuel level is critically low" in reason
+    assert "fuel is critically low" in reason
 
 
 def test_constraint_engine_aggregate(

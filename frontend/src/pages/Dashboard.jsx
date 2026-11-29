@@ -3,7 +3,7 @@
  * Full redesign: Left sidebar navigation + map + right content panel
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import Sidebar from "../components/Layout/Sidebar";
 import AuthModal from "../components/Auth/AuthModal";
@@ -18,9 +18,11 @@ import SpawnIncidentModal from "../components/Simulation/SpawnIncidentModal";
 import ScenarioDesigner from "../components/Scenario/ScenarioDesigner";
 import ScenarioListModal from "../components/Scenario/ScenarioListModal";
 import IncidentActionPlanModal from "../components/Disaster/IncidentActionPlanModal";
+import BlackboardModal from "../components/Disaster/BlackboardModal";
 import PredictiveDashboard from "../components/Prediction/PredictiveDashboard";
 import AnalyticsDashboard from "../components/Analytics/AnalyticsDashboard";
 import ResourcesPanel from "../components/Resources/ResourcesPanel";
+import DecisionReviewPanel from "../components/AIDecisions/DecisionReviewPanel";
 
 import { useAuth } from "../context/AuthContext";
 import wsManager from "../services/websocketManager";
@@ -50,6 +52,7 @@ function Dashboard() {
     const [isSpawnModalOpen, setIsSpawnModalOpen] = useState(false);
     const [isLibraryOpen, setIsLibraryOpen] = useState(false);
     const [isIAPModalOpen, setIsIAPModalOpen] = useState(false);
+    const [isBlackboardOpen, setIsBlackboardOpen] = useState(false);
     const [activeIAP, setActiveIAP] = useState(null);
     const [loadingIAP, setLoadingIAP] = useState(false);
 
@@ -67,6 +70,14 @@ function Dashboard() {
     const [cityState, setCityState] = useState(null);
     const [simulationEvents, setSimulationEvents] = useState([]);
     const [loadingSimAction, setLoadingSimAction] = useState(false);
+
+    // ── REPLAY FLIGHT RECORDER ─────────────────────────────────────────────
+    const [isReplayMode, setIsReplayMode] = useState(false);
+    const [replaySnapshot, setReplaySnapshot] = useState(null);
+    const isReplayModeRef = useRef(false);
+    useEffect(() => {
+        isReplayModeRef.current = isReplayMode;
+    }, [isReplayMode]);
 
     // ── NAVIGATION ────────────────────────────────────────────────────────
     const [activeTab, setActiveTab] = useState("INCIDENTS");
@@ -108,6 +119,37 @@ function Dashboard() {
             console.warn("Simulation data note:", err);
         }
     }, []);
+
+    const handleSelectReplaySnapshot = useCallback((snapshot) => {
+        if (!snapshot) return;
+        setIsReplayMode(true);
+        isReplayModeRef.current = true;
+        setReplaySnapshot(snapshot);
+        if (snapshot.state_snapshot) {
+            setCityState(snapshot.state_snapshot);
+        } else {
+            setCityState((prev) => ({
+                ...(prev || {}),
+                tick_count: snapshot.tick,
+                safe_citizens: snapshot.safe_citizens,
+                endangered_citizens: snapshot.endangered_citizens,
+                evacuating_citizens: snapshot.evacuating_citizens,
+                injured_citizens: snapshot.injured_citizens,
+                rescued_citizens: snapshot.rescued_citizens,
+            }));
+        }
+        setSimulationState((prev) => ({
+            ...(prev || {}),
+            current_tick: snapshot.tick,
+        }));
+    }, []);
+
+    const handleReturnToLive = useCallback(async () => {
+        setIsReplayMode(false);
+        isReplayModeRef.current = false;
+        setReplaySnapshot(null);
+        await fetchSimulationData();
+    }, [fetchSimulationData]);
 
     const loadDashboard = useCallback(async () => {
         try {
@@ -208,6 +250,10 @@ function Dashboard() {
 
         const unsubSimTick = wsManager.subscribe("SIMULATION_TICK", (tickData) => {
             if (!tickData) return;
+            if (isReplayModeRef.current) {
+                // In Replay Mode: live websocket tick updates must not overwrite replay view until returning to live
+                return;
+            }
             setSimulationState((prev) => ({
                 ...(prev || {}),
                 current_tick: tickData.tick,
@@ -457,6 +503,45 @@ function Dashboard() {
             <div className="aegis-main">
                 {/* KPI RIBBON at top of main */}
                 <div className="aegis-kpi-ribbon">
+                    {isReplayMode && (
+                        <div className="replay-dashboard-banner" role="alert" data-testid="dashboard-replay-banner" style={{
+                            background: "linear-gradient(90deg, #991b1b, #dc2626)",
+                            color: "#ffffff",
+                            padding: "8px 16px",
+                            borderRadius: "6px",
+                            marginBottom: "10px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            fontWeight: 600,
+                            fontSize: "12px",
+                            boxShadow: "0 2px 8px rgba(220, 38, 38, 0.4)",
+                        }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <span style={{ fontSize: "14px" }}>⚠️</span>
+                                <span>
+                                    <strong>REPLAY — not live</strong>: Viewing Historical Snapshot Tick #{replaySnapshot?.tick || simulationState?.current_tick} ({replaySnapshot?.timestamp ? new Date(replaySnapshot.timestamp).toLocaleTimeString() : 'Archive'})
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleReturnToLive}
+                                data-testid="dashboard-return-to-live-btn"
+                                style={{
+                                    background: "#ffffff",
+                                    color: "#991b1b",
+                                    border: "none",
+                                    borderRadius: "4px",
+                                    padding: "4px 12px",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    fontSize: "11px",
+                                }}
+                            >
+                                Return to live 🔴
+                            </button>
+                        </div>
+                    )}
                     <SimulationKPIs
                         disastersCount={disasters.length}
                         missionsCount={missions.length}
@@ -623,6 +708,64 @@ function Dashboard() {
                                             <span>✅</span> Mark Incident as Resolved
                                         </button>
 
+                                        {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
+                                            <button
+                                                className="action-btn"
+                                                data-testid="open-blackboard-btn"
+                                                style={{
+                                                    width: "100%",
+                                                    marginBottom: 10,
+                                                    padding: "8px 14px",
+                                                    background: "rgba(124, 58, 237, 0.15)",
+                                                    color: "#c084fc",
+                                                    border: "1px solid rgba(124, 58, 237, 0.35)",
+                                                    fontWeight: 600,
+                                                    borderRadius: 8,
+                                                    cursor: "pointer",
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    justifyContent: "center",
+                                                    gap: 8,
+                                                    transition: "all 0.2s",
+                                                }}
+                                                onClick={() => setIsBlackboardOpen(true)}
+                                            >
+                                                <span>🤖</span> Multi-Agent Blackboard (Rule-Based)
+                                            </button>
+                                        )}
+
+                                        {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
+                                            <button
+                                                className="action-btn"
+                                                data-testid="export-ics-report-btn"
+                                                style={{
+                                                    width: "100%",
+                                                    marginBottom: 10,
+                                                    padding: "8px 14px",
+                                                    background: "rgba(59, 130, 246, 0.15)",
+                                                    color: "#60a5fa",
+                                                    border: "1px solid rgba(59, 130, 246, 0.35)",
+                                                    fontWeight: 600,
+                                                    borderRadius: 8,
+                                                    cursor: "pointer",
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    justifyContent: "center",
+                                                    gap: 8,
+                                                    transition: "all 0.2s",
+                                                }}
+                                                onClick={async () => {
+                                                    try {
+                                                        await incidentService.downloadIncidentPdf(selectedDisaster.id);
+                                                    } catch (err) {
+                                                        console.error("[Dashboard] Export PDF failed:", err);
+                                                    }
+                                                }}
+                                            >
+                                                <span>📄</span> Export Incident Report (PDF)
+                                            </button>
+                                        )}
+
                                         <hr className="detail-divider" />
 
                                         {routeLoading && (
@@ -700,6 +843,13 @@ function Dashboard() {
                             </div>
                         )}
 
+                        {/* ── AI DECISIONS ── */}
+                        {activeTab === "DECISIONS" && (
+                            <div className="right-panel-scroll">
+                                <DecisionReviewPanel />
+                            </div>
+                        )}
+
                         {/* ── SCENARIO STUDIO ── */}
                         {activeTab === "SCENARIO" && (
                             <div className="right-panel-scroll">
@@ -727,6 +877,9 @@ function Dashboard() {
                                 <SimulationTimeline
                                     currentTick={simulationState?.current_tick || 0}
                                     isRunning={simulationState?.is_running || false}
+                                    isReplayMode={isReplayMode}
+                                    onSelectSnapshot={handleSelectReplaySnapshot}
+                                    onReturnToLive={handleReturnToLive}
                                 />
                                 <LiveEventsFeed events={simulationEvents} />
                             </div>
@@ -852,6 +1005,15 @@ function Dashboard() {
                 iap={activeIAP}
                 loading={loadingIAP}
                 incidentTitle={selectedDisaster?.title}
+            />
+            <BlackboardModal
+                isOpen={isBlackboardOpen}
+                onClose={() => setIsBlackboardOpen(false)}
+                incident={selectedDisaster}
+                onReviewInDecisions={() => {
+                    setIsBlackboardOpen(false);
+                    setActiveTab("DECISIONS");
+                }}
             />
         </div>
     );

@@ -9,6 +9,8 @@
  * - Connection status state machine: CONNECTING | CONNECTED | DISCONNECTED | RECONNECTING | ERROR
  */
 
+import authService from "./authService";
+
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || "ws://localhost:8000";
 
 class WebSocketManager {
@@ -29,8 +31,11 @@ class WebSocketManager {
      * Connect to the AegisAI telemetry stream
      */
     connect(token = null) {
+        // Read in-memory token from authService if not explicitly provided
+        const activeToken = token || authService.getAccessToken();
+
         // Do NOT attempt connection without a token — the backend requires JWT auth.
-        if (!token) {
+        if (!activeToken) {
             return;
         }
 
@@ -42,7 +47,7 @@ class WebSocketManager {
         this.setStatus(this.retryCount > 0 ? "RECONNECTING" : "CONNECTING");
 
         try {
-            const tokenParam = token ? `?token=${encodeURIComponent(token)}` : "";
+            const tokenParam = `?token=${encodeURIComponent(activeToken)}`;
             const wsUrl = `${WS_BASE_URL}/ws/v1/stream${tokenParam}`;
             this.ws = new WebSocket(wsUrl);
 
@@ -55,7 +60,7 @@ class WebSocketManager {
                 this.send({ action: "subscribe", channel: "all" });
                 this.send({ action: "subscribe", channel: "incidents" });
                 this.send({ action: "subscribe", channel: "missions" });
-                this.send({ action: "subscribe", channel: "simulation" });
+                this.send({ action: "simulation", channel: "simulation" });
                 this.send({ action: "subscribe", channel: "predictions" });
             };
 
@@ -79,7 +84,7 @@ class WebSocketManager {
 
                 if (!this.isExplicitlyClosed) {
                     this.setStatus("DISCONNECTED");
-                    this.scheduleReconnect(token);
+                    this.scheduleReconnect(activeToken);
                 } else {
                     this.setStatus("DISCONNECTED");
                 }
@@ -87,16 +92,18 @@ class WebSocketManager {
         } catch (err) {
             console.error("[WebSocket] Exception during connect:", err);
             this.setStatus("ERROR");
-            this.scheduleReconnect(token);
+            this.scheduleReconnect(activeToken);
         }
     }
 
     /**
      * Schedule reconnection with exponential backoff
      */
-    scheduleReconnect(token) {
+    scheduleReconnect(token = null) {
+        const activeToken = token || authService.getAccessToken();
+
         // No token means nothing to reconnect to — bail out silently.
-        if (!token || this.reconnectTimer || this.isExplicitlyClosed) {
+        if (!activeToken || this.reconnectTimer || this.isExplicitlyClosed) {
             return;
         }
 
@@ -107,7 +114,7 @@ class WebSocketManager {
 
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
-            this.connect(token);
+            this.connect(activeToken);
         }, delay);
     }
 

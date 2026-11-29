@@ -19,6 +19,7 @@ Seed data:
     - 6 Incidents (variety of types and severities)
 """
 
+import os
 import sys
 
 import structlog
@@ -65,7 +66,9 @@ def _upsert_team(db: Session, team_name: str, data: dict) -> tuple[RescueTeam, b
     existing = db.query(RescueTeam).filter(RescueTeam.team_name == team_name).first()
     if existing:
         return existing, False
-    team = RescueTeam(**data)
+    valid_keys = {c.name for c in RescueTeam.__table__.columns}
+    clean_data = {k: v for k, v in data.items() if k in valid_keys}
+    team = RescueTeam(**clean_data)
     db.add(team)
     db.flush()
     return team, True
@@ -75,20 +78,25 @@ def _upsert_shelter(db: Session, name: str, data: dict) -> tuple[Shelter, bool]:
     existing = db.query(Shelter).filter(Shelter.name == name).first()
     if existing:
         return existing, False
-    shelter = Shelter(**data)
+    valid_keys = {c.name for c in Shelter.__table__.columns}
+    clean_data = {k: v for k, v in data.items() if k in valid_keys}
+    shelter = Shelter(**clean_data)
     db.add(shelter)
     db.flush()
     return shelter, True
 
 
-def seed_database(reporter_id: int | None = None) -> None:
+def seed_database(reporter_id: int | None = None, db: Session | None = None) -> None:
     """
     Seed the AegisAI database with realistic demo data.
 
     All operations are wrapped in a single transaction. Rolls back on
     any failure to leave the DB in a clean state.
     """
-    db: Session = SessionLocal()
+    close_on_exit = False
+    if db is None:
+        db = SessionLocal()
+        close_on_exit = True
     stats = {
         "users": 0,
         "hospitals": 0,
@@ -101,30 +109,55 @@ def seed_database(reporter_id: int | None = None) -> None:
         logger.info("seeder_started")
 
         # -- Users --------------------------------------------------------------
-        admin, created = _upsert_user(db, "nitrexo19@gmail.com", {
-            "name": "Nitish Kumar",
-            "email": "nitrexo19@gmail.com",
-            "password_hash": hash_password("kumar19##Nitish"),
-            "role": "ADMIN",
-            "is_active": True,
-        })
-        if created:
-            stats["users"] += 1
-            logger.info("user_created", email=admin.email, role="ADMIN")
+        from app.core.config.settings import settings
 
-        commander, created = _upsert_user(db, "commander@aegisai.io", {
-            "name": "Field Commander Singh",
-            "email": "commander@aegisai.io",
-            "password_hash": hash_password("Commander@AegisAI2026!"),
-            "role": "COMMANDER",
-            "is_active": True,
-        })
-        if created:
-            stats["users"] += 1
-            logger.info("user_created", email=commander.email, role="COMMANDER")
+        admin_email = os.getenv("INITIAL_ADMIN_EMAIL") or getattr(settings, "INITIAL_ADMIN_EMAIL", None)
+        admin_pwd = os.getenv("INITIAL_ADMIN_PASSWORD") or getattr(settings, "INITIAL_ADMIN_PASSWORD", None)
+
+        if not admin_email or not admin_pwd:
+            if settings.ENVIRONMENT == "development":
+                admin_email = admin_email or "admin@aegisai.io"
+                admin_pwd = admin_pwd or "Admin@Aegis2026!"
+            else:
+                logger.warning(
+                    "admin_seeding_skipped",
+                    reason="INITIAL_ADMIN_EMAIL or INITIAL_ADMIN_PASSWORD missing in non-development environment",
+                )
+
+        admin = None
+        if admin_email and admin_pwd:
+            admin, created = _upsert_user(db, admin_email, {
+                "name": "System Administrator",
+                "email": admin_email,
+                "password_hash": hash_password(admin_pwd),
+                "role": "ADMIN",
+                "is_active": True,
+            })
+            if created:
+                stats["users"] += 1
+                logger.info("user_created", email=admin.email, role="ADMIN")
+        else:
+            admin = db.query(User).filter(User.role == "ADMIN").first()
+
+        commander_email = os.getenv("INITIAL_COMMANDER_EMAIL") or "commander@aegisai.io"
+        commander_pwd = os.getenv("INITIAL_COMMANDER_PASSWORD")
+        if not commander_pwd and settings.ENVIRONMENT == "development":
+            commander_pwd = "Commander@AegisAI2026!"
+
+        if commander_pwd:
+            commander, created = _upsert_user(db, commander_email, {
+                "name": "Field Commander Singh",
+                "email": commander_email,
+                "password_hash": hash_password(commander_pwd),
+                "role": "COMMANDER",
+                "is_active": True,
+            })
+            if created:
+                stats["users"] += 1
+                logger.info("user_created", email=commander.email, role="COMMANDER")
 
         db.commit()
-        effective_reporter_id = reporter_id or admin.id
+        effective_reporter_id = reporter_id or (admin.id if admin else 1)
 
         # -- Hospitals ----------------------------------------------------------
         hospitals_data = [
@@ -178,42 +211,42 @@ def seed_database(reporter_id: int | None = None) -> None:
             {
                 "team_name": "Chandigarh Rescue Team Alpha",
                 "vehicle_type": "AMBULANCE", "members": 6,
-                "status": "AVAILABLE", "specialization": "MEDICAL",
+                "status": "AVAILABLE",
                 "latitude": 30.7335, "longitude": 76.7794,
                 "location": _wkt(76.7794, 30.7335),
             },
             {
                 "team_name": "Chandigarh Fire & Rescue Bravo",
                 "vehicle_type": "FIRE_TRUCK", "members": 8,
-                "status": "AVAILABLE", "specialization": "FIRE",
+                "status": "AVAILABLE",
                 "latitude": 30.7410, "longitude": 76.7680,
                 "location": _wkt(76.7680, 30.7410),
             },
             {
                 "team_name": "Sector 17 Emergency Unit Charlie",
                 "vehicle_type": "RESCUE_VAN", "members": 5,
-                "status": "AVAILABLE", "specialization": "SEARCH_AND_RESCUE",
+                "status": "AVAILABLE",
                 "latitude": 30.7400, "longitude": 76.7930,
                 "location": _wkt(76.7930, 30.7400),
             },
             {
                 "team_name": "Mohali Disaster Response Team Delta",
                 "vehicle_type": "AMBULANCE", "members": 5,
-                "status": "AVAILABLE", "specialization": "MEDICAL",
+                "status": "AVAILABLE",
                 "latitude": 30.7046, "longitude": 76.7179,
                 "location": _wkt(76.7179, 30.7046),
             },
             {
                 "team_name": "Panchkula Emergency Response Echo",
                 "vehicle_type": "RESCUE_VAN", "members": 7,
-                "status": "AVAILABLE", "specialization": "SEARCH_AND_RESCUE",
+                "status": "AVAILABLE",
                 "latitude": 30.6942, "longitude": 76.8606,
                 "location": _wkt(76.8606, 30.6942),
             },
             {
                 "team_name": "Rapid Response Unit Foxtrot",
                 "vehicle_type": "FIRE_TRUCK", "members": 9,
-                "status": "AVAILABLE", "specialization": "FIRE",
+                "status": "AVAILABLE",
                 "latitude": 30.7500, "longitude": 76.8100,
                 "location": _wkt(76.8100, 30.7500),
             },
@@ -232,37 +265,37 @@ def seed_database(reporter_id: int | None = None) -> None:
             {
                 "name": "Sector 17 Community Shelter",
                 "capacity": 1000, "current_occupancy": 250,
-                "latitude": 30.7398, "longitude": 76.7821, "is_active": True,
+                "latitude": 30.7398, "longitude": 76.7821,
                 "location": _wkt(76.7821, 30.7398),
             },
             {
                 "name": "Sector 22 Emergency Shelter",
                 "capacity": 700, "current_occupancy": 180,
-                "latitude": 30.7339, "longitude": 76.7727, "is_active": True,
+                "latitude": 30.7339, "longitude": 76.7727,
                 "location": _wkt(76.7727, 30.7339),
             },
             {
                 "name": "Manimajra Relief Center",
                 "capacity": 800, "current_occupancy": 320,
-                "latitude": 30.7232, "longitude": 76.8320, "is_active": True,
+                "latitude": 30.7232, "longitude": 76.8320,
                 "location": _wkt(76.8320, 30.7232),
             },
             {
                 "name": "Mohali Community Relief Center",
                 "capacity": 600, "current_occupancy": 150,
-                "latitude": 30.7045, "longitude": 76.7178, "is_active": True,
+                "latitude": 30.7045, "longitude": 76.7178,
                 "location": _wkt(76.7178, 30.7045),
             },
             {
                 "name": "Panchkula Disaster Shelter",
                 "capacity": 900, "current_occupancy": 210,
-                "latitude": 30.6970, "longitude": 76.8600, "is_active": True,
+                "latitude": 30.6970, "longitude": 76.8600,
                 "location": _wkt(76.8600, 30.6970),
             },
             {
                 "name": "Sector 35 Relief Camp",
                 "capacity": 500, "current_occupancy": 80,
-                "latitude": 30.7120, "longitude": 76.7650, "is_active": True,
+                "latitude": 30.7120, "longitude": 76.7650,
                 "location": _wkt(76.7650, 30.7120),
             },
         ]
@@ -283,16 +316,16 @@ def seed_database(reporter_id: int | None = None) -> None:
                 "disaster_type": "FIRE", "severity": "CRITICAL", "status": "RESPONDING",
                 "latitude": 30.7415, "longitude": 76.7785,
                 "affected_radius_meters": 800.0, "estimated_casualties": 12,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.7785, 30.7415),
             },
             {
                 "title": "Building Collapse — Sector 22",
                 "description": "Partial building collapse with possible trapped civilians.",
-                "disaster_type": "BUILDING_COLLAPSE", "severity": "CRITICAL", "status": "INVESTIGATING",
+                "disaster_type": "BUILDING_COLLAPSE", "severity": "CRITICAL", "status": "ACTIVE",
                 "latitude": 30.7330, "longitude": 76.7850,
                 "affected_radius_meters": 300.0, "estimated_casualties": 8,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.7850, 30.7330),
             },
             {
@@ -301,7 +334,7 @@ def seed_database(reporter_id: int | None = None) -> None:
                 "disaster_type": "FLOOD", "severity": "HIGH", "status": "ACTIVE",
                 "latitude": 30.7355, "longitude": 76.7900,
                 "affected_radius_meters": 1200.0, "estimated_casualties": 0,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.7900, 30.7355),
             },
             {
@@ -310,16 +343,16 @@ def seed_database(reporter_id: int | None = None) -> None:
                 "disaster_type": "ACCIDENT", "severity": "HIGH", "status": "RESPONDING",
                 "latitude": 30.7505, "longitude": 76.8105,
                 "affected_radius_meters": 200.0, "estimated_casualties": 5,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.8105, 30.7505),
             },
             {
                 "title": "Gas Leak — Industrial Zone",
                 "description": "Potential hazardous gas leak requiring immediate emergency response and evacuation.",
-                "disaster_type": "GAS_LEAK", "severity": "CRITICAL", "status": "REPORTED",
+                "disaster_type": "GAS_LEAK", "severity": "CRITICAL", "status": "ACTIVE",
                 "latitude": 30.7150, "longitude": 76.7600,
                 "affected_radius_meters": 500.0, "estimated_casualties": 3,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.7600, 30.7150),
             },
             {
@@ -328,7 +361,7 @@ def seed_database(reporter_id: int | None = None) -> None:
                 "disaster_type": "FLOOD", "severity": "MEDIUM", "status": "MONITORING",
                 "latitude": 30.7040, "longitude": 76.7200,
                 "affected_radius_meters": 600.0, "estimated_casualties": 0,
-                "reporter_id": effective_reporter_id,
+                "reported_by": effective_reporter_id,
                 "location": _wkt(76.7200, 30.7040),
             },
         ]
@@ -340,7 +373,9 @@ def seed_database(reporter_id: int | None = None) -> None:
                 .first()
             )
             if not existing:
-                incident = Incident(**i_data)
+                valid_keys = {c.name for c in Incident.__table__.columns}
+                clean_data = {k: v for k, v in i_data.items() if k in valid_keys}
+                incident = Incident(**clean_data)
                 db.add(incident)
                 stats["incidents"] += 1
 
@@ -359,9 +394,9 @@ def seed_database(reporter_id: int | None = None) -> None:
         print(f"  Shelters          : {stats['shelters']}")
         print(f"  Incidents         : {stats['incidents']}")
         print()
-        print("  Demo Credentials:")
-        print("    Admin     : admin@aegisai.io / Admin@AegisAI2026!")
-        print("    Commander : commander@aegisai.io / Commander@AegisAI2026!")
+        print("  Bootstrap Credentials:")
+        print("    Admin     : configured via INITIAL_ADMIN_EMAIL / INITIAL_ADMIN_PASSWORD")
+        print("    Commander : configured via INITIAL_COMMANDER_EMAIL / INITIAL_COMMANDER_PASSWORD")
         print()
         print("  Coverage: Chandigarh / Mohali / Panchkula tri-city area")
         print("=" * 65)
@@ -373,7 +408,8 @@ def seed_database(reporter_id: int | None = None) -> None:
         print(f"\n[SEED ERROR] {error}\n")
         raise
     finally:
-        db.close()
+        if close_on_exit and db is not None:
+            db.close()
 
 
 seed_data = seed_database

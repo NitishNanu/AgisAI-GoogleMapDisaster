@@ -273,8 +273,8 @@ class AnalyticsService:
         available_teams = db.query(RescueTeam).filter(RescueTeam.status == "AVAILABLE").count()
         dispatched_teams = db.query(RescueTeam).filter(RescueTeam.status == "DISPATCHED").count()
 
-        total_beds = int(db.query(func.sum(Hospital.beds)).scalar() or 0)
-        total_icu = int(db.query(func.sum(Hospital.icu_beds)).scalar() or 0)
+        total_beds = int(db.query(func.sum(Hospital.total_beds)).scalar() or 0)
+        total_icu = int(db.query(func.sum(Hospital.icu_capacity)).scalar() or 0)
 
         return EmergencyAnalyticsSummary(
             total_incidents=total_incidents,

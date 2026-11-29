@@ -6,6 +6,7 @@ blood bank availability, and soft-deactivation support.
 """
 
 from sqlalchemy import Boolean, CheckConstraint, Index, Integer, String
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database.base import Base, TimestampMixin
@@ -95,7 +96,7 @@ class Hospital(Base, TimestampMixin):
     # Backward-compatibility properties for legacy service/schema code
     # that still references `beds` and `icu_beds` (old names).
     # ------------------------------------------------------------------
-    @property
+    @hybrid_property
     def beds(self) -> int:
         """Alias → total_beds (backward compat)."""
         return self.total_beds
@@ -106,7 +107,7 @@ class Hospital(Base, TimestampMixin):
         if not self.available_beds:
             self.available_beds = value
 
-    @property
+    @hybrid_property
     def icu_beds(self) -> int:
         """Alias → icu_capacity (backward compat)."""
         return self.icu_capacity
