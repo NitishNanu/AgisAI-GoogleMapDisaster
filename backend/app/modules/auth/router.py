@@ -25,6 +25,8 @@ from app.core.security.jwt import RequireRole, get_current_active_user
 from app.modules.auth.models import User
 from app.modules.auth.repository import UserRepository
 from app.modules.auth.schemas import (
+    LogoutRequest,
+    PasswordChangeRequest,
     RefreshTokenRequest,
     TokenResponse,
     UpdateUserRoleRequest,
@@ -48,8 +50,10 @@ users_router = APIRouter(prefix="/users", tags=["User Management"])
     status_code=status.HTTP_201_CREATED,
     summary="Register a new user account",
 )
+@limiter.limit("5/minute")
 def register(
-    request: UserRegisterRequest,
+    request: Request,
+    body: UserRegisterRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[UserProfileResponse]:
     """
@@ -58,7 +62,7 @@ def register(
     Open endpoint â€” no authentication required.
     Validates email uniqueness, enforces password strength, and returns profile data.
     """
-    user = AuthService.register_user(db, request)
+    user = AuthService.register_user(db, body)
     profile = UserProfileResponse.model_validate(user)
     return ApiResponse.created(data=profile, message="User registered successfully.")
 
@@ -140,6 +144,40 @@ def get_me(
     """Return the profile of the currently authenticated user."""
     profile = UserProfileResponse.model_validate(current_user)
     return ApiResponse.ok(data=profile, message="Profile retrieved successfully.")
+
+
+@router.post(
+    "/logout",
+    response_model=ApiResponse[dict],
+    summary="Log out by revoking refresh token",
+)
+def logout(
+    body: LogoutRequest,
+    _: User = Depends(get_current_active_user),
+) -> ApiResponse[dict]:
+    """Revoke user's refresh token on the server side."""
+    AuthService.revoke_token(body.refresh_token)
+    return ApiResponse.ok(data={"revoked": True}, message="Successfully logged out.")
+
+
+@router.patch(
+    "/me/password",
+    response_model=ApiResponse[dict],
+    summary="Change own password",
+)
+def change_password(
+    body: PasswordChangeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> ApiResponse[dict]:
+    """Self-service endpoint for changing current user's password."""
+    AuthService.change_password(
+        db=db,
+        user=current_user,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
+    return ApiResponse.ok(data={"updated": True}, message="Password changed successfully.")
 
 
 # ---------------------------------------------------------------------------

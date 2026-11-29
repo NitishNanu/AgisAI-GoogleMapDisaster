@@ -1,4 +1,4 @@
-﻿"""
+"""
 AegisAI Hospital Module â€” API Router.
 
 Endpoints:
@@ -140,8 +140,10 @@ def get_capacity(
         data={
             "hospital_id": hospital.id,
             "name": hospital.name,
-            "total_beds": hospital.beds,
-            "icu_beds": hospital.icu_beds,
+            "total_beds": hospital.total_beds,
+            "available_beds": hospital.available_beds,
+            "icu_capacity": hospital.icu_capacity,
+            "available_icu": hospital.available_icu,
             "oxygen_available": hospital.oxygen_available,
             "blood_bank_available": hospital.blood_bank_available,
             "is_operational": hospital.is_operational,

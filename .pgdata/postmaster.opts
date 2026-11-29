@@ -1,1 +1,1 @@
-C:/Program Files/PostgreSQL/17/bin/postgres.exe "-D" "d:/PROJECTS/GoogleMapsDisaster/.pgdata" "-p" "5433"
+C:/Program Files/PostgreSQL/17/bin/postgres.exe "-D" "d:\PROJECTS\GoogleMapsDisaster\.pgdata" "-p" "5433" "-i"

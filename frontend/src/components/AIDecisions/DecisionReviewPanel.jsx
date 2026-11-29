@@ -258,7 +258,7 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
     try {
       const params = filterStatus === 'ALL' ? {} : { status: filterStatus };
       const res = await aiDecisionService.listDecisions(params);
-      const items = res?.data?.items || res?.data || [];
+      const items = res?.items || res?.data?.items || (Array.isArray(res?.data) ? res.data : null) || (Array.isArray(res) ? res : []);
       setDecisions(Array.isArray(items) ? items : []);
     } catch (err) {
       console.error('Failed to load AI decisions:', err);
@@ -282,10 +282,15 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
     setError(null);
     try {
       await aiDecisionService.generateDecisions({ policy_type: 'OPTIMIZED' });
-      await fetchDecisions();
+      if (filterStatus !== 'REVIEW_REQUIRED' && filterStatus !== 'ALL') {
+        setFilterStatus('REVIEW_REQUIRED');
+      } else {
+        await fetchDecisions();
+      }
     } catch (err) {
       console.error('Failed to generate AI recommendations:', err);
       setError(formatApiError(err, 'Failed to generate AI emergency recommendations.'));
+    } finally {
       setLoading(false);
     }
   };

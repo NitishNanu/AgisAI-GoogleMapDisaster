@@ -44,11 +44,56 @@ export const resourceService = {
     },
 
     /**
+     * Create a new rescue team
+     * POST /api/v1/resources/teams
+     */
+    async createRescueTeam(payload) {
+        const response = await api.post("/resources/teams", payload);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Delete a rescue team
+     * DELETE /api/v1/resources/teams/{id}
+     */
+    async deleteRescueTeam(id) {
+        const response = await api.delete(`/resources/teams/${id}`);
+        return response.data?.data || null;
+    },
+
+    /**
      * Get single shelter by ID
      * GET /api/v1/resources/shelters/{id}
      */
     async getShelter(id) {
         const response = await api.get(`/resources/shelters/${id}`);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Create a new evacuation shelter
+     * POST /api/v1/resources/shelters
+     */
+    async createShelter(payload) {
+        const response = await api.post("/resources/shelters", payload);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Update an evacuation shelter
+     * PUT /api/v1/resources/shelters/{id}
+     */
+    async updateShelter(id, payload) {
+        const response = await api.put(`/resources/shelters/${id}`, payload);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Delete an evacuation shelter
+     * DELETE /api/v1/resources/shelters/{id}
+     */
+    async deleteShelter(id) {
+        const response = await api.delete(`/resources/shelters/${id}`);
         return response.data?.data || null;
     }
 };

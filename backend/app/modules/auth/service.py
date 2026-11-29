@@ -36,6 +36,18 @@ class AuthService:
     All methods are static â€” services are stateless by design.
     """
 
+    _revoked_tokens: set[str] = set()
+
+    @classmethod
+    def revoke_token(cls, token: str) -> None:
+        """Add a refresh token to the revoked set."""
+        cls._revoked_tokens.add(token)
+
+    @classmethod
+    def is_token_revoked(cls, token: str) -> bool:
+        """Check if a token has been revoked."""
+        return token in cls._revoked_tokens
+
     @staticmethod
     def register_user(db: Session, request: UserRegisterRequest) -> User:
         """
@@ -128,8 +140,8 @@ class AuthService:
             expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         )
 
-    @staticmethod
-    def refresh_access_token(db: Session, refresh_token: str) -> TokenResponse:
+    @classmethod
+    def refresh_access_token(cls, db: Session, refresh_token: str) -> TokenResponse:
         """
         Issue a new access + refresh token pair from a valid refresh token.
 
@@ -144,6 +156,9 @@ class AuthService:
             UnauthorizedException: If the token is invalid or not a refresh type.
             EntityNotFoundException: If the user no longer exists.
         """
+        if cls.is_token_revoked(refresh_token):
+            raise UnauthorizedException("Refresh token has been revoked.")
+
         payload = decode_token(refresh_token)
 
         if payload.get("type") != "refresh":
@@ -164,6 +179,9 @@ class AuthService:
         new_access = create_access_token(subject=user.id, role=user.role)
         new_refresh = create_refresh_token(subject=user.id)
 
+        # Invalidate old refresh token (token rotation)
+        cls.revoke_token(refresh_token)
+
         logger.info("tokens_refreshed", user_id=user.id)
 
         return TokenResponse(
@@ -175,3 +193,14 @@ class AuthService:
             role=user.role,
             expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         )
+
+    @classmethod
+    def change_password(cls, db: Session, user: User, current_password: str, new_password: str) -> None:
+        """Verify current password and set new password."""
+        if not verify_password(current_password, user.password_hash):
+            raise UnauthorizedException("Current password verification failed.")
+
+        user.password_hash = hash_password(new_password)
+        db.commit()
+        db.refresh(user)
+        logger.info("password_changed_successfully", user_id=user.id)

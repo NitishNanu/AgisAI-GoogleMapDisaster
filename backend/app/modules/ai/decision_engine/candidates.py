@@ -8,6 +8,7 @@ Generates and evaluates candidate emergency response actions for incidents:
 4. Scores candidates via multi-criteria ScoringEngine.
 """
 
+import asyncio
 import structlog
 
 from app.modules.ai.decision_engine.constraints import ConstraintEngine
@@ -55,14 +56,22 @@ class CandidateGenerator:
         # Find best operational hospital for medical/casualty incidents
         best_hospital = self._select_best_hospital(incident, hospitals)
 
-        for res in resources:
-            # 1. Calculate road route and travel ETA
-            route_info = await OSRMService.get_route(
+        # Concurrently compute routes for all resources
+        route_coros = [
+            OSRMService.get_route(
                 start_lat=res.latitude,
                 start_lon=res.longitude,
                 end_lat=incident.latitude,
                 end_lon=incident.longitude,
             )
+            for res in resources
+        ]
+        routes = await asyncio.gather(*route_coros, return_exceptions=True)
+
+        for res, route_info in zip(resources, routes):
+            if isinstance(route_info, Exception) or not isinstance(route_info, dict):
+                route_info = {}
+
             distance_km = route_info.get("distance_km", 1.0)
             eta_minutes = route_info.get("duration_minutes", 5.0)
             geometry = route_info.get("geometry")

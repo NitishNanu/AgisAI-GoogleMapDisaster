@@ -96,7 +96,7 @@ class HospitalMedevacCandidate(BaseModel):
     eta_minutes: float
     available_beds: int
     icu_beds_available: int
-    trauma_level: str
+    trauma_level: str | int
     suitability_score: float
     route_geometry: list[list[float]] | None = None
     is_recommended: bool = False

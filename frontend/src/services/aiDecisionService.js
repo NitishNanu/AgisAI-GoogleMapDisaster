@@ -20,7 +20,7 @@ export const aiDecisionService = {
       custom_weights: options.custom_weights || null,
       generate_llm_explanation: options.generate_llm_explanation ?? true,
     });
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -29,7 +29,7 @@ export const aiDecisionService = {
    */
   async listDecisions(params = {}) {
     const response = await api.get('/ai/decisions', { params });
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -38,7 +38,7 @@ export const aiDecisionService = {
    */
   async getDecision(decisionId) {
     const response = await api.get(`/ai/decisions/${decisionId}`);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -48,7 +48,7 @@ export const aiDecisionService = {
    */
   async approveDecision(decisionId, payload = { auto_execute: true }) {
     const response = await api.post(`/ai/decisions/${decisionId}/approve`, payload);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -60,7 +60,7 @@ export const aiDecisionService = {
     const response = await api.post(`/ai/decisions/${decisionId}/reject`, {
       rejection_reason: rejectionReason,
     });
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -70,7 +70,7 @@ export const aiDecisionService = {
    */
   async modifyDecision(decisionId, payload) {
     const response = await api.post(`/ai/decisions/${decisionId}/modify`, payload);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -79,7 +79,7 @@ export const aiDecisionService = {
    */
   async executeDecision(decisionId) {
     const response = await api.post(`/ai/decisions/${decisionId}/execute`);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -88,7 +88,7 @@ export const aiDecisionService = {
    */
   async getExplanation(decisionId) {
     const response = await api.get(`/ai/decisions/${decisionId}/explanation`);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -97,7 +97,7 @@ export const aiDecisionService = {
    */
   async benchmarkPolicies(payload = {}) {
     const response = await api.post('/ai/decisions/benchmark', payload);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -106,7 +106,7 @@ export const aiDecisionService = {
    */
   async runWhatIf(payload) {
     const response = await api.post('/ai/decisions/what-if', payload);
-    return response.data;
+    return response.data?.data || response.data;
   },
 
   /**
@@ -116,7 +116,7 @@ export const aiDecisionService = {
    */
   async submitFeedback(decisionId, payload) {
     const response = await api.post(`/ai/decisions/${decisionId}/feedback`, payload);
-    return response.data;
+    return response.data?.data || response.data;
   },
 };
 

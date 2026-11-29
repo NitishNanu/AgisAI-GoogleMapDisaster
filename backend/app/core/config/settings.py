@@ -87,7 +87,7 @@ class AppSettings(BaseSettings):
     # OSRM Routing Engine
     # ----------------------------------------------------------------
     OSRM_BASE_URL: str = Field(default="https://router.project-osrm.org")
-    OSRM_TIMEOUT_SECONDS: float = 5.0
+    OSRM_TIMEOUT_SECONDS: float = 1.0
 
     # ----------------------------------------------------------------
     # Simulation Engine

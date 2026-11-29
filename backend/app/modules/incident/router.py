@@ -13,12 +13,13 @@ Endpoints:
   GET    /api/v1/incidents/{id}/recommended-teams       â€” AI-ranked team recommendations
 """
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.cache.idempotency import idempotency_manager
 from app.core.common.response import ApiResponse
 from app.core.database.session import get_db
+from app.core.middleware.rate_limiter import limiter
 from app.core.security.jwt import RequireRole, get_current_active_user
 from app.core.websocket.manager import ws_manager
 from app.modules.auth.models import User
@@ -313,7 +314,9 @@ async def recommended_teams(
     summary="Auto-detect disaster and discover nearby shelters & rescue teams",
     description="Takes raw unstructured text, automatically extracts disaster type, geocodes coordinates, and auto-discovers optimal rescue teams, shelters, and hospitals.",
 )
+@limiter.limit("10/minute")
 async def auto_discover_incident(
+    request: Request,
     payload: dict,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),

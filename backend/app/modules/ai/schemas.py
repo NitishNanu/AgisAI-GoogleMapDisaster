@@ -241,8 +241,8 @@ class AIDecisionCreateRequest(BaseModel):
 class AIDecisionActionDTO(BaseModel):
     """Action payload embedded in an AI decision."""
 
-    incident_id: int
-    resource_id: int
+    incident_id: int | None = None
+    resource_id: int | None = None
     resource_name: str | None = None
     vehicle_type: str | None = None
     destination_hospital_id: int | None = None
@@ -251,6 +251,15 @@ class AIDecisionActionDTO(BaseModel):
     distance_km: float | None = None
     route_geometry: Any = None
     recommended_notes: str | None = None
+
+    # Backward compatibility / Blackboard synthesis aliases
+    selected_team_id: int | None = None
+    team_name: str | None = None
+    hospital_id: int | None = None
+    hospital_name: str | None = None
+    safe_corridor: str | None = None
+    detour_required: bool | None = None
+    directive: str | None = None
 
 
 class AlternativeCandidateDTO(BaseModel):

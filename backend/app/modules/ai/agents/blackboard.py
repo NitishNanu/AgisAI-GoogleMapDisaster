@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -22,7 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 try:
-    from scipy.optimize import linear_sum_assignment
+    from scipy.optimize import linear_sum_assignment  # type: ignore[import-untyped]
     _SCIPY_AVAILABLE = True
 except ImportError:
     _SCIPY_AVAILABLE = False
@@ -140,6 +141,16 @@ class DispatcherAgent:
         return msg
 
 
+@dataclass
+class _HospitalMetric:
+    hospital: Hospital
+    distance_km: float
+    available_beds: int
+    available_icu: int
+    bed_util: float
+    icu_util: float
+
+
 class MedicalAgent:
     """
     Deterministic Medical Agent: Assesses hospital operational status, available
@@ -178,7 +189,7 @@ class MedicalAgent:
 
         critical_count = incident.critical_patients or 0
 
-        hospital_metrics = []
+        hospital_metrics: list[_HospitalMetric] = []
         for h in hospitals:
             dist_km = haversine_distance_meters(
                 incident.latitude, incident.longitude, h.latitude, h.longitude
@@ -194,45 +205,45 @@ class MedicalAgent:
             bed_util = (occupied_b / max(1, total_beds)) * 100.0
             icu_util = (occupied_i / max(1, total_icu)) * 100.0
 
-            hospital_metrics.append({
-                "hospital": h,
-                "distance_km": dist_km,
-                "available_beds": avail_beds,
-                "available_icu": avail_icu,
-                "bed_util": bed_util,
-                "icu_util": icu_util,
-            })
+            hospital_metrics.append(_HospitalMetric(
+                hospital=h,
+                distance_km=dist_km,
+                available_beds=avail_beds,
+                available_icu=avail_icu,
+                bed_util=bed_util,
+                icu_util=icu_util,
+            ))
 
         if critical_count > 0:
-            icu_capable = [m for m in hospital_metrics if m["available_icu"] >= critical_count]
+            icu_capable = [m for m in hospital_metrics if m.available_icu >= critical_count]
             if icu_capable:
-                icu_capable.sort(key=lambda m: (m["distance_km"] + (m["icu_util"] * 0.1)))
+                icu_capable.sort(key=lambda m: (m.distance_km + (m.icu_util * 0.1)))
                 chosen = icu_capable[0]
                 status_val = "OPTIMAL"
             else:
-                hospital_metrics.sort(key=lambda m: -m["available_icu"])
+                hospital_metrics.sort(key=lambda m: -m.available_icu)
                 chosen = hospital_metrics[0]
                 status_val = "CONSTRAINED"
         else:
-            hospital_metrics.sort(key=lambda m: (m["distance_km"] + (m["bed_util"] * 0.1)))
+            hospital_metrics.sort(key=lambda m: (m.distance_km + (m.bed_util * 0.1)))
             chosen = hospital_metrics[0]
-            status_val = "OPTIMAL" if chosen["bed_util"] < 90.0 else "CONSTRAINED"
+            status_val = "OPTIMAL" if chosen.bed_util < 90.0 else "CONSTRAINED"
 
-        h_obj = chosen["hospital"]
+        h_obj = chosen.hospital
         content = {
             "recommended_hospital_id": h_obj.id,
             "hospital_name": h_obj.name,
-            "distance_km": round(chosen["distance_km"], 2),
-            "available_beds": chosen["available_beds"],
-            "available_icu": chosen["available_icu"],
-            "bed_utilization_pct": round(chosen["bed_util"], 1),
-            "icu_utilization_pct": round(chosen["icu_util"], 1),
+            "distance_km": round(chosen.distance_km, 2),
+            "available_beds": chosen.available_beds,
+            "available_icu": chosen.available_icu,
+            "bed_utilization_pct": round(chosen.bed_util, 1),
+            "icu_utilization_pct": round(chosen.icu_util, 1),
             "capacity_status": status_val,
             "critical_patients_count": critical_count,
             "rationale": (
-                f"Selected {h_obj.name} ({chosen['distance_km']:.2f} km). "
-                f"Available beds: {chosen['available_beds']}, ICU vacancy: {chosen['available_icu']}. "
-                f"ICU utilization: {chosen['icu_util']:.1f}%."
+                f"Selected {h_obj.name} ({chosen.distance_km:.2f} km). "
+                f"Available beds: {chosen.available_beds}, ICU vacancy: {chosen.available_icu}. "
+                f"ICU utilization: {chosen.icu_util:.1f}%."
             ),
         }
 
@@ -412,8 +423,13 @@ class CommanderAgent:
             incident_id=incident.id,
             decision_type=DecisionType.DISPATCH_RESOURCE.value,
             action={
+                "incident_id": incident.id,
+                "resource_id": team_id,
+                "resource_name": d_content.get("team_name"),
                 "selected_team_id": team_id,
                 "team_name": d_content.get("team_name"),
+                "destination_hospital_id": hospital_id,
+                "destination_hospital_name": m_content.get("hospital_name"),
                 "hospital_id": hospital_id,
                 "hospital_name": m_content.get("hospital_name"),
                 "safe_corridor": g_content.get("safe_ingress_corridor"),

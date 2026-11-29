@@ -14,7 +14,7 @@ const api = axios.create({
     headers: {
         "Content-Type": "application/json"
     },
-    timeout: 12000 // 12 seconds timeout for snappy UI recovery
+    timeout: 30000 // 30 seconds timeout for AI optimization & complex routing workloads
 });
 
 // Flag and queue to handle concurrent 401 refresh operations

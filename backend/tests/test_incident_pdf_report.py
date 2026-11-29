@@ -10,8 +10,9 @@ import io
 import uuid
 
 import pytest
-from fastapi.testclient import TestClient
+pypdf = pytest.importorskip("pypdf")
 from pypdf import PdfReader
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.modules.audit.service import AuditService

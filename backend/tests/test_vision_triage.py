@@ -10,8 +10,9 @@ Tests for Vision Triage Pipeline (F-16):
 
 import io
 from pathlib import Path
-from PIL import Image
 import pytest
+PIL = pytest.importorskip("PIL")
+from PIL import Image
 from app.modules.ai.vision.service import ComputerVisionAnalyzer, cv_analyzer
 
 

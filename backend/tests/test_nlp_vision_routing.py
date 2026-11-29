@@ -45,6 +45,7 @@ async def test_disaster_geocoder_synthetic_zone():
 
 
 def test_computer_vision_analyzer():
+    pytest.importorskip("PIL")
     import io
     from PIL import Image
 

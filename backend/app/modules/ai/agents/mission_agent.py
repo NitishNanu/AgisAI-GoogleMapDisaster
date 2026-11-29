@@ -9,6 +9,7 @@ Capabilities:
 - Tactical reinforcement and dynamic backup recommendations
 """
 
+import asyncio
 import math
 from datetime import datetime, timezone
 
@@ -135,11 +136,10 @@ class MissionOperationsAgent(BaseAgent):
 
         candidates: list[HospitalMedevacCandidate] = []
 
-        for hosp in hospitals:
+        # Concurrent route lookups across hospitals
+        async def evaluate_hospital(hosp):
             dist_km = _haversine_km(incident.latitude, incident.longitude, hosp.latitude, hosp.longitude)
             eta_mins = (dist_km / 45.0) * 60.0  # approximate emergency speed
-
-            # Real OSRM route if possible
             route_coords = None
             try:
                 osrm_res = await OSRMService.get_route(incident.latitude, incident.longitude, hosp.latitude, hosp.longitude)
@@ -151,30 +151,29 @@ class MissionOperationsAgent(BaseAgent):
             except Exception:
                 pass
 
-            # Suitability scoring (0-100)
-            # Bed availability weight: 40%, ICU weight: 30%, Proximity weight: 30%
             avail_beds = hosp.available_beds
             avail_icu = hosp.available_icu
-
             bed_score = min(40.0, (avail_beds / 50.0) * 40.0)
             icu_score = min(30.0, (avail_icu / 10.0) * 30.0)
             dist_score = max(0.0, 30.0 - (dist_km * 2.0))
             total_score = round(bed_score + icu_score + dist_score, 1)
 
-            candidates.append(
-                HospitalMedevacCandidate(
-                    hospital_id=hosp.id,
-                    hospital_name=hosp.name,
-                    distance_km=round(dist_km, 2),
-                    eta_minutes=round(eta_mins, 1),
-                    available_beds=max(0, avail_beds),
-                    icu_beds_available=max(0, avail_icu),
-                    trauma_level=getattr(hosp, "trauma_level", "Level 1 Trauma"),
-                    suitability_score=total_score,
-                    route_geometry=route_coords,
-                    is_recommended=False,
-                )
+            return HospitalMedevacCandidate(
+                hospital_id=hosp.id,
+                hospital_name=hosp.name,
+                distance_km=round(dist_km, 2),
+                eta_minutes=round(eta_mins, 1),
+                available_beds=max(0, avail_beds),
+                icu_beds_available=max(0, avail_icu),
+                trauma_level=f"Level {getattr(hosp, 'trauma_level', 1)} Trauma",
+                suitability_score=total_score,
+                route_geometry=route_coords,
+                is_recommended=False,
             )
+
+        eval_tasks = [evaluate_hospital(h) for h in hospitals]
+        candidates = await asyncio.gather(*eval_tasks)
+        candidates = list(candidates)
 
         # Sort candidates descending by score
         candidates.sort(key=lambda c: c.suitability_score, reverse=True)

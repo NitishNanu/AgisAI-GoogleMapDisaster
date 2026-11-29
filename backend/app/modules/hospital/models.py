@@ -75,6 +75,11 @@ class Hospital(Base, TimestampMixin):
         Boolean, nullable=False, default=False, server_default="false"
     )
 
+    trauma_level: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1",
+        comment="Trauma facility designation level (1 to 4)",
+    )
+
     is_operational: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
