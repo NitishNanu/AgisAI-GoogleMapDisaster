@@ -34,6 +34,7 @@ MANIFEST
 
 # --- Testing, Coverage & QA ---
 .pytest_cache/
+backend/.pytest_cache/
 .coverage
 .coverage.*
 .cache
@@ -46,7 +47,9 @@ htmlcov/
 .tox/
 .nox/
 .ruff_cache/
+backend/.ruff_cache/
 .mypy_cache/
+backend/.mypy_cache/
 .pytype/
 .pyre/
 .pyrefly_virtual__/
@@ -54,8 +57,15 @@ htmlcov/
 # --- Node.js & Frontend ---
 node_modules/
 frontend/node_modules/
+dist/
 frontend/dist/
+dist-ssr/
 frontend/dist-ssr/
+.vite/
+frontend/.vite/
+coverage/
+frontend/coverage/
+.eslintcache
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -67,6 +77,12 @@ lerna-debug.log*
 .env
 .env.*
 !.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
 *.pem
 *.key
 *.cert
@@ -79,15 +95,52 @@ id_ed25519
 *.sqlite
 *.sqlite3
 *.db
+*.db-shm
+*.db-wal
+.pgdata/
+pgdata/
+*.pgdata/
 data/*.sqlite
 data/*.db
+data/*.sqlite3
 
 # --- Logs ---
 logs/
 *.log
 *.log.*
+pg.log
 
-# --- IDE & OS ---
+# --- Machine Learning Heavy Artifacts ---
+*.pth
+*.pt
+*.onnx
+*.bin
+weights/
+backend/app/modules/ai/vision/weights/
+backend/app/modules/ml_intelligence/weights/
+# Preserve lightweight tracked NLP scikit-learn pipeline model
+!backend/app/modules/ai/nlp/models/disaster_nlp_pipeline.joblib
+
+# --- Temporary & Scratch Files ---
+tmp/
+temp/
+scratch/
+*.tmp
+*.bak
+
+# --- IDE, Editors & OS ---
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+*.swo
+*.sw?
+*~
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
 .DS_Store
 .DS_Store?
 ._*
@@ -96,14 +149,3 @@ logs/
 ehthumbs.db
 Thumbs.db
 [Dd]esktop.ini
-.idea/
-*.swp
-*.swo
-*~
-
-# --- Machine Learning Heavy Artifacts ---
-*.pth
-*.pt
-*.onnx
-*.bin
-weights/

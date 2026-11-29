@@ -137,7 +137,7 @@ def test_real_postgis_raw_query():
     from sqlalchemy import create_engine, text
     from app.core.config.settings import settings
     try:
-        engine = create_engine(settings.DATABASE_URL)
+        engine = create_engine(settings.DATABASE_URL, connect_args={"connect_timeout": 2})
         with engine.connect() as conn:
             res = conn.execute(
                 text("SELECT ST_Distance(ST_SetSRID(ST_MakePoint(0, 0), 4326)::geography, ST_SetSRID(ST_MakePoint(0, 1), 4326)::geography);")
