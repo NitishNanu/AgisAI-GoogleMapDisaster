@@ -101,6 +101,7 @@ class DisasterRiskForecastDTO(BaseModel):
     spread_radius_forecast: dict[str, float] = Field(default_factory=dict)
     confidence: float | None = None
     contributing_factors: list[str] = Field(default_factory=list)
+    severity_explanation: dict[str, Any] | None = None
 
 
 class FireSpreadZoneDTO(BaseModel):
@@ -179,6 +180,8 @@ class PredictiveDashboardResponse(BaseModel):
     flood_risk: list[FloodRiskForecastDTO] = Field(default_factory=list)
     alerts: list[PredictiveAlertDTO] = Field(default_factory=list)
     model_metadata: ModelMetadataDTO
+    severity_explanation: dict[str, Any] | None = None
+    horizon_explanations: dict[str, Any] = Field(default_factory=dict)
 
 
 # -------------------------------------------------------------------------

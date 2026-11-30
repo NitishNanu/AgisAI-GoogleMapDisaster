@@ -131,7 +131,7 @@ export function ScenarioDesigner({ onScenarioLaunched, onOpenLibrary }) {
         },
         population: {
             count: Math.max(100, Number(populationCount) || 50000),
-            density: populationDensity || "HIGH",
+            density: (populationDensity === "DENSE" ? "VERY_HIGH" : populationDensity) || "HIGH",
             vulnerable_percentage: Math.max(0, Math.min(100, Number(vulnerablePct) || 15.0)),
         },
         resources: {
@@ -145,7 +145,7 @@ export function ScenarioDesigner({ onScenarioLaunched, onOpenLibrary }) {
         hospitals: {
             total_beds: Math.max(10, parseInt(totalBeds, 10) || 1400),
             icu_beds: Math.max(0, parseInt(icuBeds, 10) || 180),
-            emergency_capacity_level: emergencyLevel || "NORMAL",
+            emergency_capacity_level: (emergencyLevel === "CRITICAL" || emergencyLevel === "HIGH") ? "OVERLOADED" : (emergencyLevel || "NORMAL"),
         },
         shelters: {
             capacity: Math.max(100, parseInt(shelterCapacity, 10) || 8000),
@@ -202,7 +202,7 @@ export function ScenarioDesigner({ onScenarioLaunched, onOpenLibrary }) {
         }
         if (c.population) {
             if (c.population.count) setPopulationCount(c.population.count);
-            if (c.population.density) setPopulationDensity(c.population.density);
+            if (c.population.density) setPopulationDensity(c.population.density === "DENSE" ? "VERY_HIGH" : c.population.density);
             if (c.population.vulnerable_percentage) setVulnerablePct(c.population.vulnerable_percentage);
         }
         if (c.resources) {
@@ -216,7 +216,10 @@ export function ScenarioDesigner({ onScenarioLaunched, onOpenLibrary }) {
         if (c.hospitals) {
             if (c.hospitals.total_beds !== undefined) setTotalBeds(c.hospitals.total_beds);
             if (c.hospitals.icu_beds !== undefined) setIcuBeds(c.hospitals.icu_beds);
-            if (c.hospitals.emergency_capacity_level) setEmergencyLevel(c.hospitals.emergency_capacity_level);
+            if (c.hospitals.emergency_capacity_level) {
+                const lvl = c.hospitals.emergency_capacity_level;
+                setEmergencyLevel((lvl === "CRITICAL" || lvl === "HIGH") ? "OVERLOADED" : lvl);
+            }
         }
         if (c.shelters) {
             if (c.shelters.capacity !== undefined) setShelterCapacity(c.shelters.capacity);
@@ -581,7 +584,7 @@ export function ScenarioDesigner({ onScenarioLaunched, onOpenLibrary }) {
                                             <option value="LOW">🏘️ Low — Suburban / Rural</option>
                                             <option value="MEDIUM">🏙️ Medium — Residential</option>
                                             <option value="HIGH">🌆 High — Urban Core</option>
-                                            <option value="DENSE">🏢 Very High — Commercial Hub</option>
+                                            <option value="VERY_HIGH">🏢 Very High — Commercial Hub</option>
                                         </select>
                                     </div>
                                 </div>

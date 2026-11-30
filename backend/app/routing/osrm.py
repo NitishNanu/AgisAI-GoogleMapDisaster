@@ -107,16 +107,26 @@ class OSRMService:
         raw = f"hazards:{haz_items}|blocked:{blocked_items}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
-    @staticmethod
+    @classmethod
     async def get_route(
+        cls,
         start_lat: float,
         start_lon: float,
         end_lat: float,
         end_lon: float,
     ) -> dict:
         """
-        Fetch road route from OSRM between two coordinate pairs.
+        Fetch road route from OSRM between two coordinate pairs with caching.
         """
+        cache_key = (
+            round(start_lat, 4),
+            round(start_lon, 4),
+            round(end_lat, 4),
+            round(end_lon, 4),
+        )
+        if cache_key in cls._route_cache:
+            return copy.deepcopy(cls._route_cache[cache_key])
+
         coordinates = f"{start_lon},{start_lat};{end_lon},{end_lat}"
         url = f"{settings.OSRM_BASE_URL}/route/v1/driving/{coordinates}"
         params = {
@@ -133,11 +143,13 @@ class OSRMService:
 
             if data.get("code") == "Ok" and data.get("routes"):
                 route = data["routes"][0]
-                return {
+                result = {
                     "distance_km": round(route["distance"] / 1000, 2),
                     "duration_minutes": round(route["duration"] / 60, 2),
                     "geometry": route["geometry"],
                 }
+                cls._route_cache[cache_key] = copy.deepcopy(result)
+                return result
 
         except Exception as error:
             logger.warning(
@@ -146,12 +158,14 @@ class OSRMService:
                 error=str(error),
             )
 
-        return calculate_haversine_fallback(
+        fallback = calculate_haversine_fallback(
             start_lat=start_lat,
             start_lon=start_lon,
             end_lat=end_lat,
             end_lon=end_lon,
         )
+        cls._route_cache[cache_key] = copy.deepcopy(fallback)
+        return fallback
 
     @classmethod
     async def get_hazard_aware_route(
@@ -251,8 +265,16 @@ class OSRMService:
                         getattr(road, "end_latitude", None) if not isinstance(road, dict) else road.get("end_latitude"),
                         getattr(road, "end_longitude", None) if not isinstance(road, dict) else road.get("end_longitude"),
                     )
-                    if r_start[0] is not None and r_end[0] is not None:
-                        mid = ((r_start[0] + r_end[0]) / 2.0, (r_start[1] + r_end[1]) / 2.0)
+                    if (
+                        r_start[0] is not None
+                        and r_start[1] is not None
+                        and r_end[0] is not None
+                        and r_end[1] is not None
+                    ):
+                        mid = (
+                            (float(r_start[0]) + float(r_end[0])) / 2.0,
+                            (float(r_start[1]) + float(r_end[1])) / 2.0,
+                        )
                         if polyline_intersects_circle(coords, mid, 100.0):
                             blocked_count += 1
 

@@ -241,7 +241,7 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
   const [explanationData, setExplanationData] = useState({});
   const [loadingExplanation, setLoadingExplanation] = useState({});
 
-  const fetchDecisions = useCallback(async () => {
+  const fetchDecisions = useCallback(async (overrideStatus = null) => {
     if (!token) {
       setLoading(false);
       setError({
@@ -256,7 +256,8 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
     setLoading(true);
     setError(null);
     try {
-      const params = filterStatus === 'ALL' ? {} : { status: filterStatus };
+      const activeFilter = overrideStatus !== null ? overrideStatus : filterStatus;
+      const params = activeFilter === 'ALL' ? {} : { status: activeFilter };
       const res = await aiDecisionService.listDecisions(params);
       const items = res?.items || res?.data?.items || (Array.isArray(res?.data) ? res.data : null) || (Array.isArray(res) ? res : []);
       setDecisions(Array.isArray(items) ? items : []);
@@ -282,11 +283,8 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
     setError(null);
     try {
       await aiDecisionService.generateDecisions({ policy_type: 'OPTIMIZED' });
-      if (filterStatus !== 'REVIEW_REQUIRED' && filterStatus !== 'ALL') {
-        setFilterStatus('REVIEW_REQUIRED');
-      } else {
-        await fetchDecisions();
-      }
+      setFilterStatus('REVIEW_REQUIRED');
+      await fetchDecisions('REVIEW_REQUIRED');
     } catch (err) {
       console.error('Failed to generate AI recommendations:', err);
       setError(formatApiError(err, 'Failed to generate AI emergency recommendations.'));

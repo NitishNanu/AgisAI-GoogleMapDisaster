@@ -6,7 +6,7 @@ Python 3.10 compatible.
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.scenario.enums import (
     DisasterSeverity,
@@ -35,6 +35,47 @@ class DisasterConfig(BaseModel):
     wind_speed_kmh: float | None = Field(default=15.0, ge=0.0, le=300.0)
     fuel_density: float | None = Field(default=1.0, ge=0.1, le=5.0)
 
+    @field_validator("type", mode="before")
+    @classmethod
+    def normalize_type(cls, v: Any) -> str:
+        if isinstance(v, str):
+            v_upper = v.strip().upper()
+            if v_upper == "CHEMICAL_SPILL":
+                return "GAS_LEAK"
+            return v_upper
+        return "EARTHQUAKE"
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def normalize_severity(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            val = v.strip().upper()
+            if val in DisasterSeverity.__members__:
+                return DisasterSeverity[val]
+        return v
+
+    @field_validator("magnitude", mode="before")
+    @classmethod
+    def normalize_magnitude(cls, v: Any) -> float | None:
+        if v is None or v == "" or v == 0 or v == "0":
+            return None
+        try:
+            val = float(v)
+            return max(1.0, min(10.0, val))
+        except (ValueError, TypeError):
+            return None
+
+    @field_validator("depth_km", mode="before")
+    @classmethod
+    def normalize_depth(cls, v: Any) -> float | None:
+        if v is None or v == "" or v == 0 or v == "0":
+            return None
+        try:
+            val = float(v)
+            return max(1.0, min(700.0, val))
+        except (ValueError, TypeError):
+            return None
+
 
 class EnvironmentConfig(BaseModel):
     """Atmospheric and environmental parameters."""
@@ -46,15 +87,43 @@ class EnvironmentConfig(BaseModel):
     wind_direction_deg: float = Field(default=180.0, ge=0.0, le=360.0)
     visibility_km: float = Field(default=10.0, ge=0.1, le=50.0)
 
+    @field_validator("weather_preset", mode="before")
+    @classmethod
+    def normalize_weather(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            val = v.strip().upper()
+            if val in WeatherPreset.__members__:
+                return WeatherPreset[val]
+        return WeatherPreset.CLEAR
+
+    @field_validator("visibility_km", mode="before")
+    @classmethod
+    def normalize_visibility(cls, v: Any) -> float:
+        try:
+            return max(0.1, min(50.0, float(v)))
+        except (ValueError, TypeError):
+            return 10.0
+
 
 class PopulationConfig(BaseModel):
     """Demographics and vulnerability parameters."""
     count: int = Field(default=50000, ge=100, le=10000000)
-    density: str = Field(default="HIGH", pattern="^(LOW|MEDIUM|HIGH|VERY_HIGH)$")
+    density: str = Field(default="HIGH", pattern="^(LOW|MEDIUM|HIGH|VERY_HIGH|DENSE)$")
     vulnerable_percentage: float = Field(default=15.0, ge=0.0, le=100.0)
     children_percentage: float = Field(default=18.0, ge=0.0, le=100.0)
     elderly_percentage: float = Field(default=12.0, ge=0.0, le=100.0)
     mobility_limited_percentage: float = Field(default=5.0, ge=0.0, le=100.0)
+
+    @field_validator("density", mode="before")
+    @classmethod
+    def normalize_density(cls, v: Any) -> str:
+        if isinstance(v, str):
+            val = v.strip().upper()
+            if val == "DENSE":
+                return "VERY_HIGH"
+            if val in ("LOW", "MEDIUM", "HIGH", "VERY_HIGH"):
+                return val
+        return "HIGH"
 
 
 class ResourceConfig(BaseModel):
@@ -74,6 +143,33 @@ class HospitalConfig(BaseModel):
     emergency_capacity_level: HospitalCapacityLevel = Field(default=HospitalCapacityLevel.NORMAL)
     staff_availability_percentage: float = Field(default=85.0, ge=10.0, le=100.0)
     medical_supplies_level: str = Field(default="ADEQUATE", pattern="^(SCARCE|ADEQUATE|SURPLUS)$")
+
+    @field_validator("emergency_capacity_level", mode="before")
+    @classmethod
+    def normalize_capacity_level(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            val = v.strip().upper()
+            if val in ("CRITICAL", "OVERLOADED", "SURGE"):
+                return HospitalCapacityLevel.OVERLOADED
+            if val in ("HIGH", "REDUCED", "MODERATE"):
+                return HospitalCapacityLevel.REDUCED
+            if val in ("NORMAL", "LOW", "OPTIMAL"):
+                return HospitalCapacityLevel.NORMAL
+            if val in HospitalCapacityLevel.__members__:
+                return HospitalCapacityLevel[val]
+        return HospitalCapacityLevel.NORMAL
+
+    @field_validator("medical_supplies_level", mode="before")
+    @classmethod
+    def normalize_supplies(cls, v: Any) -> str:
+        if isinstance(v, str):
+            val = v.strip().upper()
+            if val in ("SCARCE", "LOW", "CRITICAL"):
+                return "SCARCE"
+            if val in ("SURPLUS", "HIGH", "ABUNDANT"):
+                return "SURPLUS"
+            return "ADEQUATE"
+        return "ADEQUATE"
 
 
 class ShelterConfig(BaseModel):

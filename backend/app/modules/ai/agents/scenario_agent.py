@@ -86,7 +86,7 @@ class ScenarioArchitectAgent(BaseAgent):
             },
             "population": {
                 "count": 75000 if sev in ("CRITICAL", "SEVERE") else 45000,
-                "density": "DENSE" if sev == "CRITICAL" else "HIGH",
+                "density": "VERY_HIGH" if sev == "CRITICAL" else "HIGH",
                 "vulnerable_percentage": 18.5,
             },
             "resources": {
@@ -100,7 +100,7 @@ class ScenarioArchitectAgent(BaseAgent):
             "hospitals": {
                 "total_beds": 1600,
                 "icu_beds": 210,
-                "emergency_capacity_level": "CRITICAL" if sev == "CRITICAL" else "HIGH",
+                "emergency_capacity_level": "OVERLOADED" if sev in ("CRITICAL", "SEVERE") else "NORMAL",
             },
             "shelters": {
                 "capacity": 9500,

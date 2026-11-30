@@ -158,6 +158,7 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
   const [selectedHorizon, setSelectedHorizon] = useState(30);
   const [alertFilter, setAlertFilter] = useState('ALL');
   const [expandedAlertId, setExpandedAlertId] = useState(null);
+  const [selectedShapIncidentId, setSelectedShapIncidentId] = useState('HORIZON');
 
   const fetchDashboard = useCallback(async (isBackground = false) => {
     try {
@@ -220,6 +221,24 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
     if (alertFilter === 'ALL') return data.alerts;
     return data.alerts.filter((a) => a.severity === alertFilter);
   }, [data, alertFilter]);
+
+  const currentExplanation = useMemo(() => {
+    if (!data) return null;
+    if (selectedShapIncidentId === 'HORIZON') {
+      return (
+        data.horizon_explanations?.[String(selectedHorizon)] ||
+        data.severity_explanation ||
+        data.disaster_risk?.[0]?.severity_explanation
+      );
+    }
+    if (selectedShapIncidentId === 'NOW') {
+      return data.horizon_explanations?.['0'] || data.severity_explanation;
+    }
+    const incRisk = data.disaster_risk?.find(
+      (r) => String(r.incident_id) === String(selectedShapIncidentId)
+    );
+    return incRisk?.severity_explanation || data.severity_explanation;
+  }, [data, selectedHorizon, selectedShapIncidentId]);
 
   const toggleAlertExpand = (id) => {
     setExpandedAlertId((prev) => (prev === id ? null : id));
@@ -584,9 +603,61 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
 
           {/* TreeSHAP Feature Attributions Card (XGBoost Severity Model) */}
           <div className="pred-panel treeshap-panel" style={{ marginTop: '16px' }}>
+            <div className="treeshap-control-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 600 }}>Active Target:</span>
+                <select
+                  className="sd-select"
+                  style={{ padding: '5px 10px', fontSize: '12px', background: '#1e293b', color: '#f8fafc', border: '1px solid #334155', borderRadius: '6px', cursor: 'pointer' }}
+                  value={selectedShapIncidentId}
+                  onChange={(e) => setSelectedShapIncidentId(e.target.value)}
+                >
+                  <option value="HORIZON">⏱️ Multi-Horizon Focus (+{selectedHorizon}m Forecast)</option>
+                  <option value="NOW">🔴 Current Incident State (Ground Truth)</option>
+                  {disasterRisks.map((dr) => (
+                    <option key={dr.incident_id} value={dr.incident_id}>
+                      🚨 Incident #{dr.incident_id} — {dr.disaster_type} ({dr.severity || dr.risk_level})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {[5, 15, 30, 60].map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    aria-label={`SHAP +${h}m`}
+                    title={`Switch TreeSHAP view to +${h}m horizon`}
+                    onClick={() => {
+                      setSelectedHorizon(h);
+                      setSelectedShapIncidentId('HORIZON');
+                    }}
+                    style={{
+                      padding: '3px 8px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      borderRadius: '4px',
+                      border: selectedHorizon === h && selectedShapIncidentId === 'HORIZON' ? '1px solid #38bdf8' : '1px solid #334155',
+                      background: selectedHorizon === h && selectedShapIncidentId === 'HORIZON' ? 'rgba(56, 189, 248, 0.15)' : '#0f172a',
+                      color: selectedHorizon === h && selectedShapIncidentId === 'HORIZON' ? '#38bdf8' : '#94a3b8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    +{h}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <TreeSHAPBarChart
-              explanation={data?.severity_explanation || data?.disaster_risk?.[0]?.severity_explanation}
-              title="TreeSHAP feature contributions (XGBoost severity model, synthetic training data)"
+              explanation={currentExplanation}
+              title={`TreeSHAP feature contributions (${
+                selectedShapIncidentId === 'HORIZON'
+                  ? `+${selectedHorizon}m Horizon Forecast`
+                  : selectedShapIncidentId === 'NOW'
+                  ? 'Current Disaster State'
+                  : `Incident #${selectedShapIncidentId}`
+              })`}
             />
           </div>
         </div>

@@ -178,7 +178,86 @@ class PredictionService:
             disaster_risks=risk_forecasts,
         )
 
-        # 4. Model Metadata
+        # 4. Generate Explainable AI (TreeSHAP) Severity Attributions dynamically
+        severity_explanation = None
+        horizon_explanations: dict[str, Any] = {}
+        try:
+            from app.modules.ml_intelligence.xai import DisasterXAIExplainer
+            xai = DisasterXAIExplainer.get_instance()
+
+            dominant_dtype = "FIRE"
+            base_radius = 500.0
+            if incidents:
+                primary_inc = max(
+                    incidents,
+                    key=lambda x: ((x.critical_patients or 0) * 3 + (x.estimated_casualties or 0) + (x.affected_radius_meters or 0) * 0.01),
+                )
+                dominant_dtype = getattr(primary_inc, "disaster_type", "FIRE") or "FIRE"
+                base_radius = float(primary_inc.affected_radius_meters or 500.0)
+
+            # A. Dynamic Multi-Horizon Explanations (Now, +5m, +15m, +30m, +60m)
+            curr_c = casualties.current_casualties if casualties.current_casualties > 0 else (
+                sum(getattr(i, "estimated_casualties", 0) or 0 for i in incidents) or 10
+            )
+            curr_crit = casualties.current_critical if casualties.current_critical > 0 else (
+                sum(getattr(i, "critical_patients", 0) or 0 for i in incidents) or 2
+            )
+            now_feat = {
+                "estimated_casualties": curr_c,
+                "critical_patients": curr_crit,
+                "affected_radius_meters": base_radius,
+                "wind_speed_kmh": wind_spd,
+                "rainfall_mm": rain_mm,
+                "disaster_type": dominant_dtype,
+                "priority": 4.0 if curr_crit > 5 else 3.0,
+            }
+            horizon_explanations["0"] = xai.explain_prediction(now_feat)
+
+            # Forecast Horizons (+5m, +15m, +30m, +60m)
+            for pt in casualties.forecast:
+                h_min = str(pt.horizon_minutes)
+                expanded_rad = base_radius * (1.0 + (pt.horizon_minutes / 60.0) * 0.5)
+                h_feat = {
+                    "estimated_casualties": pt.expected_casualties,
+                    "critical_patients": pt.critical_patients,
+                    "affected_radius_meters": round(expanded_rad, 1),
+                    "wind_speed_kmh": wind_spd,
+                    "rainfall_mm": rain_mm,
+                    "disaster_type": dominant_dtype,
+                    "priority": 4.0 if pt.critical_patients > 10 else 3.0,
+                }
+                horizon_explanations[h_min] = xai.explain_prediction(h_feat)
+
+            # Default active explanation is +30m or Now
+            severity_explanation = horizon_explanations.get("30", horizon_explanations.get("0"))
+
+            # B. Dynamic Per-Incident Explanations for all tracked epicenters
+            inc_map = {getattr(i, "id", None): i for i in incidents if getattr(i, "id", None) is not None}
+            for dr in risk_forecasts:
+                inc_obj = inc_map.get(dr.incident_id)
+                inc_cas = getattr(inc_obj, "estimated_casualties", 0) or 0
+                inc_crit = getattr(inc_obj, "critical_patients", 0) or 0
+                if inc_cas == 0 and casualties.current_casualties > 0:
+                    inc_cas = max(1, int(math.ceil(casualties.current_casualties / max(1, len(risk_forecasts)))))
+                    inc_crit = max(0, int(math.ceil(casualties.current_critical / max(1, len(risk_forecasts)))))
+
+                rad_30m = dr.spread_radius_forecast.get("30m", getattr(inc_obj, "affected_radius_meters", 500.0) or 500.0)
+                inc_feat = {
+                    "estimated_casualties": inc_cas,
+                    "critical_patients": inc_crit,
+                    "affected_radius_meters": float(rad_30m),
+                    "wind_speed_kmh": wind_spd,
+                    "rainfall_mm": rain_mm if str(dr.disaster_type).upper() in ["FLOOD", "STORM"] else 0.0,
+                    "disaster_type": dr.disaster_type,
+                    "priority": 4.0 if dr.severity in ["CRITICAL", "SEVERE"] else 3.0,
+                }
+                dr.severity_explanation = xai.explain_prediction(inc_feat)
+
+        except Exception as xai_err:
+            _log.warning("shap_dashboard_explanation_failed", error=str(xai_err))
+            severity_explanation = None
+
+        # 5. Model Metadata
         meta = ModelMetadataDTO(
             model_name="AegisAI-PredictiveEngine-v1",
             model_version="1.2.0",
@@ -200,6 +279,8 @@ class PredictionService:
             flood_risk=flood_forecasts,
             alerts=alerts,
             model_metadata=meta,
+            severity_explanation=severity_explanation,
+            horizon_explanations=horizon_explanations,
         )
 
         dumped_dashboard = response.model_dump(mode="json")

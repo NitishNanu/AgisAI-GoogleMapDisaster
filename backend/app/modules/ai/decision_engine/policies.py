@@ -8,6 +8,7 @@ Implements standard AI Decision Strategy Policies:
 - MLAssistedPolicy (ML PREDICTION-WEIGHTED optimization)
 """
 
+import asyncio
 from typing import Any, Protocol
 
 import structlog
@@ -230,16 +231,20 @@ class OptimizationPolicy:
             scoring_engine=ScoringEngine(custom_weights) if custom_weights else None
         )
 
-        candidates_by_incident: dict[int, list[DecisionCandidateDTO]] = {}
-        for inc in state.incidents:
-            cands = await generator.generate_candidates_for_incident(
+        # Concurrently generate candidate response options for all active incidents
+        cand_lists = await asyncio.gather(*[
+            generator.generate_candidates_for_incident(
                 incident=inc,
                 resources=state.resources,
                 hospitals=state.hospitals,
                 roads=state.roads,
                 weather=state.weather,
             )
-            candidates_by_incident[inc.incident_id] = cands
+            for inc in state.incidents
+        ])
+        candidates_by_incident: dict[int, list[DecisionCandidateDTO]] = {
+            inc.incident_id: cands for inc, cands in zip(state.incidents, cand_lists)
+        }
 
         # Returns OptimizationResult — unpack .assignments
         opt_result = GlobalAssignmentOptimizer.solve_optimal_assignment(

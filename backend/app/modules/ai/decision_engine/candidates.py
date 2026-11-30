@@ -11,7 +11,10 @@ Generates and evaluates candidate emergency response actions for incidents:
 import asyncio
 import structlog
 
-from app.modules.ai.decision_engine.constraints import ConstraintEngine
+from app.modules.ai.decision_engine.constraints import (
+    ConstraintEngine,
+    DISASTER_PRIMARY_VEHICLES,
+)
 from app.modules.ai.decision_engine.scoring import ScoringEngine
 from app.modules.ai.schemas import (
     DecisionCandidateDTO,
@@ -22,7 +25,7 @@ from app.modules.ai.schemas import (
     RoadStateDTO,
     WeatherStateDTO,
 )
-from app.routing.osrm import OSRMService
+from app.routing.osrm import OSRMService, calculate_haversine_fallback
 
 logger = structlog.get_logger("aegis_ai.decision_engine.candidates")
 
@@ -56,16 +59,28 @@ class CandidateGenerator:
         # Find best operational hospital for medical/casualty incidents
         best_hospital = self._select_best_hospital(incident, hospitals)
 
-        # Concurrently compute routes for all resources
-        route_coros = [
-            OSRMService.get_route(
+        allowed_vehicles = DISASTER_PRIMARY_VEHICLES.get(incident.disaster_type.upper())
+
+        # Concurrently compute routes: prioritize live OSRM for capable/available units,
+        # and use fast haversine calculation for units guaranteed to be rejected by hard constraints.
+        async def resolve_route(res: ResourceStateDTO) -> dict:
+            is_avail = res.availability and res.status.upper() == "AVAILABLE"
+            is_capable = not allowed_vehicles or res.vehicle_type.upper() in allowed_vehicles
+            if not is_avail or not is_capable:
+                return calculate_haversine_fallback(
+                    start_lat=res.latitude,
+                    start_lon=res.longitude,
+                    end_lat=incident.latitude,
+                    end_lon=incident.longitude,
+                )
+            return await OSRMService.get_route(
                 start_lat=res.latitude,
                 start_lon=res.longitude,
                 end_lat=incident.latitude,
                 end_lon=incident.longitude,
             )
-            for res in resources
-        ]
+
+        route_coros = [resolve_route(res) for res in resources]
         routes = await asyncio.gather(*route_coros, return_exceptions=True)
 
         for res, route_info in zip(resources, routes):

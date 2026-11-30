@@ -52,6 +52,8 @@ class HospitalCapacityLevel(str, Enum):
     NORMAL = "NORMAL"
     REDUCED = "REDUCED"
     OVERLOADED = "OVERLOADED"
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
 
 
 class RiskLevel(str, Enum):
