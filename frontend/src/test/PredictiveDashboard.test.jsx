@@ -115,6 +115,8 @@ describe('PredictiveDashboard Component', () => {
 
     expect(btn15).toHaveClass('active');
     expect(screen.getByText('Focus Horizon: +15m')).toBeInTheDocument();
+    expect(screen.getByText('Projected Casualties (+15m)')).toBeInTheDocument();
+    expect(screen.getAllByText('20').length).toBeGreaterThanOrEqual(2);
   });
 
   it('renders login-required banner for hospitals when unauthenticated', async () => {

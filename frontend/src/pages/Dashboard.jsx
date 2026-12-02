@@ -58,6 +58,7 @@ function Dashboard() {
 
     // ── CORE DATA ─────────────────────────────────────────────────────────
     const [disasters, setDisasters] = useState([]);
+    const [allDisasters, setAllDisasters] = useState([]);
     const [hospitals, setHospitals] = useState([]);
     const [shelters, setShelters] = useState([]);
     const [rescueTeams, setRescueTeams] = useState([]);
@@ -161,9 +162,11 @@ function Dashboard() {
                 getRescueTeams().catch((e) => { console.warn(e?.message); return []; }),
             ]);
 
-            const activeDisasters = (disastersData || []).filter(
+            const allList = disastersData || [];
+            const activeDisasters = allList.filter(
                 (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
             );
+            setAllDisasters(allList);
             setDisasters(activeDisasters);
             setHospitals(hospitalsData || []);
             setShelters(sheltersData || []);
@@ -183,7 +186,7 @@ function Dashboard() {
                 }
             }
 
-            predictionService.getPredictiveDashboard()
+            predictionService.getPredictiveDashboard(null, true)
                 .then((res) => { if (res?.data) setForecastData(res.data); })
                 .catch(() => {});
 
@@ -210,14 +213,28 @@ function Dashboard() {
     useEffect(() => {
         wsManager.connect(token);
 
+        const refreshForecasts = () => {
+            predictionService.getPredictiveDashboard(null, true)
+                .then((res) => { if (res?.data) setForecastData(res.data); })
+                .catch(() => {});
+        };
+
         const unsubIncidentCreated = wsManager.subscribe("INCIDENT_CREATED", (inc) => {
             if (!inc) return;
-            if (inc.status === "RESOLVED" || inc.status === "COMPLETED" || inc.status === "CLOSED") return;
-            setDisasters((prev) => prev.some((d) => d.id === inc.id) ? prev : [inc, ...prev]);
+            setAllDisasters((prev) => prev.some((d) => d.id === inc.id) ? prev : [inc, ...prev]);
+            if (inc.status !== "RESOLVED" && inc.status !== "COMPLETED" && inc.status !== "CLOSED") {
+                setDisasters((prev) => prev.some((d) => d.id === inc.id) ? prev : [inc, ...prev]);
+            }
+            refreshForecasts();
         });
 
         const unsubIncidentUpdated = wsManager.subscribe("INCIDENT_UPDATED", (inc) => {
             if (!inc) return;
+            setAllDisasters((prev) =>
+                prev.some((d) => d.id === inc.id)
+                    ? prev.map((d) => d.id === inc.id ? { ...d, ...inc } : d)
+                    : [inc, ...prev]
+            );
             if (inc.status === "RESOLVED" || inc.status === "COMPLETED" || inc.status === "CLOSED") {
                 // Real-time: Remove completed/resolved incident from active list & map
                 setDisasters((prev) => prev.filter((d) => d.id !== inc.id));
@@ -230,25 +247,30 @@ function Dashboard() {
                 if (selectedDisaster?.id === inc.id)
                     setSelectedDisaster((prev) => ({ ...prev, ...inc }));
             }
+            refreshForecasts();
         });
 
         const unsubMissionCreated = wsManager.subscribe("MISSION_CREATED", () => {
             fetchMissionsData();
             getRescueTeams().then(setRescueTeams);
+            refreshForecasts();
         });
 
         const unsubMissionUpdated = wsManager.subscribe("MISSION_UPDATED", () => {
             fetchMissionsData();
             getRescueTeams().then(setRescueTeams);
             getDisasters().then((fresh) => {
-                const active = (fresh || []).filter(
+                const list = fresh || [];
+                setAllDisasters(list);
+                const active = list.filter(
                     (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
                 );
                 setDisasters(active);
             }).catch(() => {});
+            refreshForecasts();
         });
 
-        const unsubSimTick = wsManager.subscribe("SIMULATION_TICK", (tickData) => {
+        const handleSimTick = (tickData) => {
             if (!tickData) return;
             if (isReplayModeRef.current) {
                 // In Replay Mode: live websocket tick updates must not overwrite replay view until returning to live
@@ -258,19 +280,34 @@ function Dashboard() {
                 ...(prev || {}),
                 current_tick: tickData.tick,
                 is_running: true,
-                active_incidents: tickData.disasters_count,
+                active_incidents: tickData.disasters_count ?? prev?.active_incidents,
             }));
-            setCityState((prev) => ({
-                ...(prev || {}),
-                tick_count: tickData.tick,
-                safe_citizens: tickData.safe_citizens,
-                endangered_citizens: tickData.endangered_citizens,
-                evacuating_citizens: tickData.evacuating_citizens,
-                injured_citizens: tickData.injured_citizens,
-                rescued_citizens: tickData.rescued_citizens,
-                weather: tickData.weather || prev?.weather,
-                traffic: tickData.traffic || prev?.traffic,
-            }));
+            setCityState((prev) => {
+                const base = prev || {};
+                let nextCitizens = base.citizens;
+                if (Array.isArray(tickData.citizens) && tickData.citizens.length > 0 && Array.isArray(base.citizens)) {
+                    const patch = new Map(tickData.citizens.map((c) => [c.id, c]));
+                    nextCitizens = base.citizens.map((c) => patch.get(c.id) || c);
+                }
+                let nextBuildings = base.buildings;
+                if (Array.isArray(tickData.buildings) && tickData.buildings.length > 0 && Array.isArray(base.buildings)) {
+                    const bPatch = new Map(tickData.buildings.map((b) => [b.id, b]));
+                    nextBuildings = base.buildings.map((b) => bPatch.get(b.id) || b);
+                }
+                return {
+                    ...base,
+                    tick_count: tickData.tick,
+                    safe_citizens: tickData.safe_citizens ?? base.safe_citizens,
+                    endangered_citizens: tickData.endangered_citizens ?? base.endangered_citizens,
+                    evacuating_citizens: tickData.evacuating_citizens ?? base.evacuating_citizens,
+                    injured_citizens: tickData.injured_citizens ?? base.injured_citizens,
+                    rescued_citizens: tickData.rescued_citizens ?? base.rescued_citizens,
+                    weather: tickData.weather || base.weather,
+                    traffic: tickData.traffic || base.traffic,
+                    citizens: nextCitizens,
+                    buildings: nextBuildings,
+                };
+            });
             if (tickData.recent_events?.length) {
                 setSimulationEvents((prev) => {
                     const combined = [...tickData.recent_events, ...prev];
@@ -283,7 +320,11 @@ function Dashboard() {
                     }).slice(0, 50);
                 });
             }
-        });
+            refreshForecasts();
+        };
+
+        const unsubSimTick = wsManager.subscribe("SIMULATION_TICK", handleSimTick);
+        const unsubSimDelta = wsManager.subscribe("SIMULATION_TICK_DELTA", handleSimTick);
 
         const unsubScenarioLaunched = wsManager.subscribe("SCENARIO_LAUNCHED", loadDashboard);
 
@@ -297,6 +338,7 @@ function Dashboard() {
             unsubMissionCreated();
             unsubMissionUpdated();
             unsubSimTick();
+            unsubSimDelta();
             unsubScenarioLaunched();
             unsubPredUpdated();
         };
@@ -313,7 +355,13 @@ function Dashboard() {
                 const snapshot = await simulationService.getCitySnapshot();
                 setCityState(snapshot);
                 const fresh = await getDisasters();
-                setDisasters(fresh);
+                setAllDisasters(fresh || []);
+                setDisasters((fresh || []).filter(
+                    (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
+                ));
+                predictionService.getPredictiveDashboard(null, true)
+                    .then((res) => { if (res?.data) setForecastData(res.data); })
+                    .catch(() => {});
             }
         } catch (err) {
             console.error("Simulation action failed:", err);
@@ -390,7 +438,9 @@ function Dashboard() {
             await fetchMissionsData();
             if (token) setAssignments(await getAssignments(token));
             const freshDisasters = await getDisasters().catch(() => []);
-            const active = (freshDisasters || []).filter(
+            const allList = freshDisasters || [];
+            setAllDisasters(allList);
+            const active = allList.filter(
                 (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
             );
             setDisasters(active);
@@ -416,6 +466,7 @@ function Dashboard() {
         }
         try {
             await updateDisaster(incidentId, { status: "RESOLVED" });
+            setAllDisasters((prev) => prev.map((d) => d.id === incidentId ? { ...d, status: "RESOLVED" } : d));
             setDisasters((prev) => prev.filter((d) => d.id !== incidentId));
             if (selectedDisaster?.id === incidentId) {
                 setSelectedDisaster(null);
@@ -900,7 +951,7 @@ function Dashboard() {
                             <div className="right-panel-scroll">
                                 <AnalyticsDashboard
                                     cityState={cityState}
-                                    disasters={disasters}
+                                    disasters={allDisasters}
                                     missions={missions}
                                     rescueTeams={rescueTeams}
                                 />

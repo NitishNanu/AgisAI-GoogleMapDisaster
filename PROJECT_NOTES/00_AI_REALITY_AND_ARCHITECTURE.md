@@ -1,43 +1,28 @@
 # 00. AegisAI — AI Reality & Architecture Deep-Dive
 
-## Kya Yeh Sach Hai Ki AI Yeh Sab Kar Raha Hai? (The Real Truth)
+## Kya Yeh Sach Hai Ki AI Yeh Sab Kar Raha Hai? (Honest Code-Verified Breakdown)
 
-**Seedha aur Sach Jawab:**
-**HAAN, bilkul sach hai — lekin yeh koi simple "ChatGPT wrapper" ya fake UI nahi hai.** 
-AegisAI ek **Production-Grade Hybrid AI & Mathematical Operations Platform** hai jo alag-alag AI aur Operations Research domains ko integrate karta hai:
+**Haan — lekin yeh koi single LLM chatbot ya fake UI nahi hai.** AegisAI ek **Hybrid Intelligence + Operations Research + Simulation Platform** hai jisme alag-alag kaam ke liye alag real algorithms aur models use kiye gaye hain (saath hi jahan synthetic training data ya heuristic fallback hai, use code aur docs mein explicitly declare kiya gaya hai):
 
-1. **Supervised Machine Learning (XGBoost)** &rarr; Disaster severity & damage risk prediction.
-2. **Explainable AI (TreeSHAP / Shapley Values)** &rarr; Mathematical attribution of risk factors.
-3. **Operations Research & Combinatorial Optimization (`scipy.optimize`)** &rarr; Multi-incident, multi-resource bipartite matching.
-4. **Natural Language Processing (Scikit-Learn TF-IDF + Logistic Calibration)** &rarr; Real-time citizen 911/incident classification across 9 disaster types.
-5. **Autonomous Multi-Agent System (Hearsay-II Blackboard Architecture)** &rarr; Specialized agents (Incident, Mission, Scenario, Medical) collaborating autonomously.
-6. **Computer Vision (PyTorch SSDLite MobileNetV3)** &rarr; Aerial drone object detection (victims, vehicles, blockages).
-7. **Large Language Models (Ollama Llama 3.2)** &rarr; Tactical narrative briefings and automated Scenario generation.
-8. **Agent-Based Digital Twin Simulator** &rarr; 150+ citizen agents with panic vectors, road traffic graphs, and dynamic weather physics.
-
----
-
-## 🛠️ Complete AI & Algorithmic Stack Under The Hood
-
-| Capability | Exact Technology / Algorithm | File Location in Project | Role in Platform |
+| Subsystem | Real Algorithm / Library | Source File | Honest Scope / Data Source |
 | :--- | :--- | :--- | :--- |
-| **Tactical Dispatch Matching** | SciPy Linear Sum Assignment (`scipy.optimize.linear_sum_assignment`) | `backend/app/modules/ai/decision_engine/optimizer.py` | Solves global cost-matrix optimization for multi-disaster dispatch |
-| **Disaster Severity Model** | XGBoost Gradient Boosted Trees (`xgboost`) | `backend/app/modules/ml_intelligence/severity_model.py` | Predicts incident severity class & scale multiplier |
-| **Model Explainability (XAI)** | TreeSHAP (`shap.TreeExplainer`) | `backend/app/modules/ml_intelligence/xai.py` | Computes exact marginal log-odds Shapley feature contributions |
-| **Citizen Incident Triage NLP** | Scikit-Learn TF-IDF + Calibrated Classifier | `backend/app/modules/ai/nlp/classifier.py` | Categorizes unstructured incident text into 9 disaster types |
-| **Multi-Agent Deliberation** | Hearsay-II Blackboard Pattern | `backend/app/modules/ai/agents/blackboard.py` | Coordinates autonomous domain agents via shared memory |
-| **Drone Reconnaissance Vision** | PyTorch MobileNetV3 SSDLite | `backend/app/modules/ai/vision/service.py` | Detects persons, cars, trucks, boats from aerial feeds |
-| **Generative Tactical SITREPs** | Ollama LLM (`llama3.2:3b`) + Rule Fallback | `backend/app/modules/ai/providers/ollama_provider.py` | Writes human-readable mission briefs & tactical summaries |
-| **Road Network Routing** | OSRM Engine + Hazard Geometry Intersections | `backend/app/routing/osrm.py` & `geometry.py` | Computes turn-by-turn road routes avoiding hazard polygons |
-| **City Digital Twin** | Agent-Based Stochastic Simulation | `backend/app/modules/simulation/engine.py` | Simulates 150 citizens, panic spread, and dynamic weather |
+| **Tactical Dispatch Matching** | `scipy.optimize.linear_sum_assignment` (Jonker-Volgenant LSA) | `backend/app/modules/ai/decision_engine/optimizer.py` | Pure mathematical global bipartite matching over cost matrix; greedy fallback if SciPy fails |
+| **Severity Classifier** | `xgboost.XGBClassifier` (4 classes: `LOW/MEDIUM/HIGH/CRITICAL`) | `backend/app/modules/ml_intelligence/severity_model.py` | Trained on 2,000 synthetic rule-scored samples (`disaster_severity_xgb.json`) across 7 features |
+| **Explainable AI (XAI)** | `shap.TreeExplainer` (log-odds margin Shapley values) | `backend/app/modules/ml_intelligence/xai.py` | Exact mathematical TreeSHAP attributions over the 7 XGBoost features |
+| **Time-Series Trajectory** | PyTorch 2-layer `nn.LSTM` (`weights_only=True`) + Analytic Math | `backend/app/modules/ml_intelligence/lstm_forecaster.py` & `prediction/forecaster.py` | LSTM trained on 10,000 synthetic trajectories; combined with exponential/mitigation math in Predictive Dashboard |
+| **NLP Incident Triage** | Scikit-Learn `TfidfVectorizer` + `LogisticRegression` + Regex NER | `backend/app/modules/ai/nlp/classifier.py`, `extractor.py` | Trained on 2,880 synthetic Hinglish/typo-injected templates (`disaster_nlp_pipeline.joblib`) across 9 classes |
+| **Drone / Aerial Vision** | Torchvision `ssdlite320_mobilenet_v3_large` (COCO weights) | `backend/app/modules/ai/vision/service.py` | Real object detection (`person`, `car`, `truck`, `boat`, etc.); scene hazard head is an explicit `rgb_pixel_heuristic` (`is_heuristic: True`) |
+| **RL Policy Experiment** | Stable-Baselines3 `PPO` (`MlpPolicy`) in `DisasterResponseGymEnv` | `backend/app/modules/ml_intelligence/rl_env.py` | Toy synthetic 8D env; opt-in only (`policy="ppo"`) with safety guards; default `/predictions/recommend` uses `RuleBasedDispatchPolicy` |
+| **Commander RAG Assistant** | `SentenceTransformer("all-MiniLM-L6-v2")` / BoW cosine + Ollama | `backend/app/modules/ml_intelligence/commander_rag.py` | Retrieves over 5 hardcoded FEMA/ICS SOPs (`SOP-FIRE-101` .. `SOP-HOSP-505`) |
+| **Multi-Agent Blackboard** | 4-Agent Hearsay-II Pattern (`Dispatcher`, `Medical`, `Geospatial`, `Commander`) | `backend/app/modules/ai/agents/blackboard.py` | Deterministic optimization/heuristics persisted in `BlackboardMessage` table |
+| **Narrative LLM Synthesis** | Ollama (`llama3.2:3b` via HTTP `/api/generate`) | `backend/app/modules/ai/providers/ollama_provider.py`, `agents/base.py`, `prediction/ai_client.py` | Optional local LLM with deterministic rule-based template fallback if Ollama is offline |
+| **Hazard-Aware Routing** | OSRM HTTP API + Shapely 2.x geometric intersection & detours | `backend/app/routing/osrm.py`, `geometry.py` | Queries `OSRM_BASE_URL` with Haversine (`1.3x`) fallback; lateral `1.5x` detour around hazard circles/polygons & blocked roads |
+| **City Digital Twin** | Agent-based discrete tick simulator (`DigitalTwinEngine`) | `backend/app/modules/simulation/engine.py` | Simulates **150 citizens**, **7 buildings**, **5 road segments**, random-walk weather (`CLEAR/RAIN/STORM/FOG`), and replay ring buffer (`maxlen=200`) |
 
 ---
 
-## 🧠 Why Hybrid AI instead of just one LLM?
+## 🛠️ System Architecture Layers
 
-Single LLM prompts **hallucinate** numbers, make illegal assignments (like sending an ambulance to 3 places at once), and take 5–10 seconds per query.
-AegisAI uses:
-- **Math/Optimization** for guaranteed constraint satisfaction (no double dispatch, exact hospital ICU bed tracking).
-- **XGBoost & SHAP** for millisecond-fast numerical severity predictions with 100% auditable transparency.
-- **LLMs** strictly for natural language synthesis, situation reports, and scenario prompt generation.
-- **Human-in-the-Loop (HITL)** controls so human commanders retain final approval before real teams are mobilized.
+1. **Client Layer (`frontend/src/`)**: React 19 + Vite 8, React-Leaflet canvas map (`DisasterMap.jsx`), left collapsible `Sidebar.jsx`, centralized `AuthContext.jsx` (in-memory access token + `localStorage` refresh token), `wsManager` WebSocket client (`/ws/v1/stream`), IndexedDB `offlineQueue.js`, and LRU replay snapshot cache.
+2. **Gateway Layer (`backend/app/main.py`)**: FastAPI app mounting `/api/v1`, `/ws/v1/stream`, and `/metrics` (Prometheus), protected by `ErrorHandlerMiddleware`, SlowAPI rate limiting, CORS, and JWT `RequireRole`.
+3. **Data & Messaging Layer**: PostgreSQL + PostGIS (`Geography(POINT, srid=4326)`, `ST_Distance`, `ST_DWithin`, with SQLite/Haversine fallbacks for tests/local dev), Redis (5s prediction cache, idempotency, rate limits, alert cooldowns with in-memory fallbacks), and RabbitMQ (`aio_pika` topic exchange `aegisai.events` with 30s failure circuit breaker).

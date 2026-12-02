@@ -259,8 +259,26 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
       const activeFilter = overrideStatus !== null ? overrideStatus : filterStatus;
       const params = activeFilter === 'ALL' ? {} : { status: activeFilter };
       const res = await aiDecisionService.listDecisions(params);
-      const items = res?.items || res?.data?.items || (Array.isArray(res?.data) ? res.data : null) || (Array.isArray(res) ? res : []);
-      setDecisions(Array.isArray(items) ? items : []);
+      const rawItems = res?.items || res?.data?.items || (Array.isArray(res?.data) ? res.data : null) || (Array.isArray(res) ? res : []);
+      const list = Array.isArray(rawItems) ? rawItems : [];
+
+      // Collapse repeated pending recommendations for the exact same (incident, resource, policy)
+      // while preserving all executed/rejected/approved historical decisions and mock items.
+      const deduped = [];
+      const pendingIndex = new Map();
+      for (const item of list) {
+        if (item.status === 'REVIEW_REQUIRED' && item.incident_id != null && item.resource_id != null) {
+          const key = `${item.policy_name || 'OPT'}:${item.incident_id}:${item.resource_id}`;
+          if (pendingIndex.has(key)) {
+            const idx = pendingIndex.get(key);
+            deduped[idx] = { ...deduped[idx], _duplicateCount: (deduped[idx]._duplicateCount || 1) + 1 };
+            continue;
+          }
+          pendingIndex.set(key, deduped.length);
+        }
+        deduped.push(item);
+      }
+      setDecisions(deduped);
     } catch (err) {
       console.error('Failed to load AI decisions:', err);
       setError(formatApiError(err, 'Failed to load decisions from the AI Decision Engine.'));
@@ -514,6 +532,15 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                         [{dec.policy_name} Policy]
                       </span>
                     )}
+                    {dec._duplicateCount > 1 && (
+                      <span
+                        className="decision-policy-tag"
+                        title="Identical recommendation consolidated across multiple runs"
+                        style={{ color: '#38bdf8', marginLeft: '4px' }}
+                      >
+                        ×{dec._duplicateCount}
+                      </span>
+                    )}
                   </div>
                   <span
                     className="badge-status"
@@ -526,6 +553,30 @@ export default function DecisionReviewPanel({ onExecuteDecision, onOpenAuth }) {
                     {dec.status}
                   </span>
                 </div>
+
+                {/* Plain-English Order Summary */}
+                {dec.action && typeof dec.action === 'object' && dec.action.resource_name && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: '#cbd5e1',
+                      background: 'rgba(15, 23, 42, 0.55)',
+                      borderLeft: '3px solid #6366f1',
+                      padding: '8px 10px',
+                      borderRadius: '4px',
+                      marginBottom: '8px',
+                    }}
+                  >
+                    <strong>📋 In Simple Words:</strong> Send <strong>{dec.action.resource_name}</strong> to Incident #{dec.incident_id || dec.action.incident_id || '?'}
+                    {dec.action.estimated_arrival_minutes ? ` (~${Math.round(dec.action.estimated_arrival_minutes)} min / ${dec.action.distance_km} km away)` : ''}
+                    {dec.action.destination_hospital_name ? `, and prepare ${dec.action.destination_hospital_name} for patients.` : '.'}
+                    {Number(dec.action.distance_km) > 100 && (
+                      <div style={{ color: '#fbbf24', marginTop: '4px', fontSize: '11px' }}>
+                        ⚠️ Long cross-region distance ({dec.action.distance_km} km) — verify incident location or add local units.
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Action Directive */}
                 {dec.action && <ActionDirectiveView action={dec.action} />}

@@ -1,45 +1,36 @@
-# 03. AI Decisions (Navbar: 🧠 AI Decisions)
+# 03. AI Decisions (Sidebar: 🧠 AI Decisions)
 
 ## 📌 Role & Purpose
-**AI Tactical Decision Review** AegisAI ka flagship **Human-in-the-Loop (HITL)** decision support module hai. Yeh multi-incident disaster scenarios mein optimal dispatch decisions generate karta hai, unka mathematical explanation deta hai, aur commanders ko **Approve / Modify / Reject** karne ki full authority deta hai.
+**AI Tactical Decision Review** (`DecisionReviewPanel.jsx`) AegisAI ka **Human-in-the-Loop (HITL)** optimization engine hai. Jab multiple disasters ek saath chal rahe hon, toh yeh constrained global mathematical optimization solve karke fleet assignments recommend karta hai jinhe Commander **Approve & Dispatch**, **Execute**, ya **Reject** kar sakta hai.
 
 ---
 
 ## ⚙️ How It Works (Technical Implementation)
 
-### 1. Decision Strategy Policies
-- **Source File**: `backend/app/modules/ai/decision_engine/policies.py`
-Platform mein 4 selectable dispatch policies hain:
-1. **BASELINE (Nearest Resource)**: Greedy approach — har incident ko independently sabse paas wali gaadi assign karta hai.
-2. **HEURISTIC (Weighted Dispatch)**: Multi-criteria utility scoring (Distance, Resource Capabilities, Severity, Traffic).
-3. **OPTIMIZED (Global Linear Sum Assignment - Default)**:
-   - Uses `scipy.optimize.linear_sum_assignment` (Modified Hungarian Algorithm).
-   - Global cost matrix solve karke sabhi incidents ke beech resources ka globally optimal distribution nikalta hai.
-4. **ML_ASSISTED**:
-   - Pehle XGBoost severity model se dynamically incident risk inflate/adjust karta hai, fir Hungarian optimization run karta hai.
+### 1. Decision Engine Pipeline (`backend/app/modules/ai/decision_engine/`)
+1. **State Aggregation (`state.py` — `StateAggregator`)**:
+   - DB se `ACTIVE`/`RESPONDING` incidents, `RescueTeam`, `Hospital` (`is_operational=True`), aur `Shelter` fetch karta hai; `DigitalTwinEngine` se `weather`, `traffic`, aur `roads` leta hai.
+   - *(Note: DB-mode mein hospital capacity baseline heuristic `75%` general / `70%` ICU occupancy assume karta hai agar simulation state override na ho.)*
+2. **Candidate Generation (`candidates.py` — `CandidateGenerator`)**:
+   - Available & capable units ke liye concurrently `OSRMService.get_route` (with `_route_cache`) run karta hai, jabki incompatible/unavailable units ke liye fast Haversine fallback use karta hai.
+3. **Hard Constraints (`constraints.py` — `ConstraintEngine`)**:
+   - `ResourceAvailableConstraint`: status must be `AVAILABLE`.
+   - `ResourceCapabilityConstraint`: `DISASTER_PRIMARY_VEHICLES` mapping (e.g. `FIRE -> {FIRE_TRUCK, HELICOPTER}`, `FLOOD -> {RESCUE_BOAT, HELICOPTER, AMBULANCE}`, `HAZMAT -> {HAZMAT_UNIT, FIRE_TRUCK}`, `MEDICAL -> {AMBULANCE, HELICOPTER}`).
+   - `HospitalCapacityConstraint`: applied for `AMBULANCE`/`HELICOPTER` (operational, beds > 0, ICU > 0 if critical patients > 0).
+   - `EnergyLevelConstraint`: `fuel_level_percent >= 15.0` and `battery_level_percent >= 15.0`.
+4. **Multi-Criteria Scoring (`scoring.py` — `ScoringEngine`)**:
+   - Default weights (`DispatchScoringPolicyConfig`): `eta_weight=0.30`, `distance_weight=0.20`, `capability_weight=0.20`, `availability_weight=0.15`, `hospital_capacity_weight=0.10`, `risk_weight=0.05`.
+5. **Dispatch Policies (`policies.py` & `optimizer.py`)**:
+   - `BASELINE` (`NearestResourcePolicy`): Independent nearest-unit greedy dispatch.
+   - `HEURISTIC` (`WeightedDispatchPolicy`): Max suitability score per incident.
+   - `OPTIMIZED` (`OptimizationPolicy`, default): Global bipartite matching via **`scipy.optimize.linear_sum_assignment`** (`GlobalAssignmentOptimizer`, minimizing `100.0 - cand.suitability * PRIORITY_WEIGHTS[severity]`, greedy fallback if SciPy fails).
+   - `ML_ASSISTED` (`MLAssistedPolicy`): Runs `DisasterSeverityModel` (XGBoost) first to update severity/radius multipliers, then runs `OptimizationPolicy`.
+   - Automatic fallback hierarchy in `DecisionEngine`: `OPTIMIZED/ML_ASSISTED` &rarr; `HEURISTIC` &rarr; `BASELINE`.
 
-### 2. Candidate Evaluation & Hard Constraints Engine
-- **Source File**: `backend/app/modules/ai/decision_engine/candidates.py` & `constraints.py`
-- Har resource-incident pair par strict domain constraints check hote hain:
-  - **Availability Constraint**: Unit ka status `AVAILABLE` hona chahiye (busy gaadi dobara assign nahi ho sakti).
-  - **Capability Matching**:
-    - `FIRE` &rarr; `FIRE_TRUCK`, `HELICOPTER`
-    - `FLOOD` &rarr; `RESCUE_BOAT`, `HELICOPTER`, `AMBULANCE`
-    - `HAZMAT` &rarr; `HAZMAT_UNIT`, `FIRE_TRUCK`
-    - `MEDICAL` &rarr; `AMBULANCE` (ALS / BLS)
-  - **Hospital Bed Capacity**: Destination hospital mein oxygen, general beds aur ICU available honi chahiye.
-
-### 3. Transparent Explainability (XAI)
-- **Source File**: `backend/app/modules/ai/decision_engine/explanation.py`
-- AI "black box" nahi hai. Har decision card par detail milti hai:
-  - **Model Confidence Score** (e.g. 94%)
-  - **Optimization Score** (e.g. 93%)
-  - **Decision Rationale List**: Kyu yeh gaadi chuni gayi (ETA, matching capabilities, confirmed operational hospital).
-  - **Feature Attributions**: Har scoring factor ka relative impact bar chart.
-
-### 4. Human-in-the-Loop (HITL) Workflow
-1. Decision initially **`REVIEW_REQUIRED`** status mein rehti hai.
-2. Commander click karta hai:
-   - **`Approve & Dispatch`**: Backend transaction automatically `ResourceAssignment` create karta hai, team ko `EN_ROUTE` karta hai, aur real-time WebSocket broadcast trigger karta hai.
-   - **`Reject`**: Commander reason deta hai (e.g., *"Route submerged in floodwaters"*). AI is rejection ko audit log mein persist karta hai.
-   - **`Modify`**: Commander destination hospital ya vehicle change kar sakta hai.
+### 2. Explainability & HITL Lifecycle (`ai/service.py`, `DecisionReviewPanel.jsx`)
+- Har generated decision **`REVIEW_REQUIRED`** status mein DB (`ai_decisions`) mein save hoti hai.
+- **UI Actions in `DecisionReviewPanel.jsx`**:
+  - **Narrative Summary**: Calls `GET /api/v1/ai/decisions/{id}/explanation` (Ollama LLM ya deterministic fallback + feature attributions bar chart).
+  - **Approve & Dispatch (`ADMIN|COMMANDER`)**: Calls `POST /api/v1/ai/decisions/{id}/approve` with `{ auto_execute: true }`, jo nested savepoint (`db.begin_nested()`) + atomic status check (`APPROVED` or `MODIFIED`) ke saath `AssignmentService.create_assignment` execute karta hai.
+  - **Reject (`ADMIN|COMMANDER`)**: Calls `POST /api/v1/ai/decisions/{id}/reject` with reason aur `AIDecisionFeedback` save karta hai.
+  *(Note: Backend par `POST /ai/decisions/{id}/modify` aur `aiDecisionService.modifyDecision()` maujood hain, par current React panel mein separate Modify form UI render nahi hota.)*

@@ -1,26 +1,24 @@
-# 07. Analytics (Navbar: 📊 Analytics)
+# 07. Analytics (Sidebar: 📊 Analytics)
 
 ## 📌 Role & Purpose
-**Analytics** emergency management headquarters ka operational performance evaluation suite hai. Yeh mission response times, casualty survival ratios, resource utilization, aur incident resolution telemetry track karta hai.
+**Analytics** (`AnalyticsDashboard.jsx`) command headquarters ke operational KPIs, incident distributions (type/severity/status), fleet & shelter utilization, hospital bed audits, CSV exports, aur incident After-Action Reviews (AAR) provide karta hai.
 
 ---
 
-## ⚙️ How It Works (Technical Implementation)
+## ⚙️ How It Works (Actual Backend & Frontend Implementation)
 
-### 1. Key Performance Indicators (KPIs)
-- **Source File**: `backend/app/modules/analytics/service.py`
-- **Mean Time to Dispatch (MTTD)**: Incident report hone se pehli rescue team dispatch hone tak ka time (Target: < 2 mins).
-- **Mean Time to Arrival (MTTA)**: Dispatch se scene par gaadi pahunchne tak ka time (Target: < 8 mins).
-- **Casualty Evacuation Rate**: Per hour kitne percent critical patients safely hospital transfer hue.
-- **Fleet Utilization Rate**: Active deployment vs. idle reserve ratio.
+### 1. Operational KPIs & Breakdowns (`backend/app/modules/analytics/`)
+- **Endpoints (`router.py`)**:
+  - `GET /api/v1/analytics/dashboard` — Active incidents, critical active incidents, total/operational hospitals, available shelter capacity, and `AVAILABLE` / `DISPATCHED` rescue teams.
+  - `GET /api/v1/analytics/incidents/by-type`, `/by-severity`, `/by-status` — Aggregated database counts.
+  - `GET /api/v1/analytics/resources/utilization` (`ADMIN|COMMANDER|DISPATCHER`) — Team utilization (`dispatched / total * 100`), shelter occupancy %, hospital summary, aur 10 most recent assignments.
+  - `GET /api/v1/analytics/audit/hospitals` (`ADMIN|COMMANDER|MEDIC`) — Facility-wise bed/ICU capacity, oxygen readiness %, aur blood bank readiness %.
+  - `GET|POST /api/v1/analytics/reports` (`ADMIN|COMMANDER`) — Persists `AnalyticsReport` snapshot (`avg_response_time_minutes` over completed assignments, `system_health_score`).
 
-### 2. After-Action Review (AAR) Automated Reporting
-- Jab koi disaster resolve hota hai (status `RESOLVED`), system ek comprehensive **AAR Report** compile karta hai:
-  - Total duration of operation.
-  - Number of missions launched and completed.
-  - Response timeline breakdown (Report &rarr; Dispatch &rarr; Arrival &rarr; Containment).
-  - Deviations and anomalies detected (e.g., road delays, hospital redirects).
-- Exportable to PDF and ICS formats for administrative debriefings.
+### 2. After-Action Review (AAR) & Exports (`reports_engine.py`)
+- **Incident AAR (`GET /api/v1/analytics/aar/incident/{incident_id}`)**: Compiles assigned unit details, completed assignment duration minutes, operational hospitals, estimated casualties prevented (`0.85 * affected` if `RESOLVED`/`CONTAINED`, else `0.40 * affected`), operational efficiency score (`50..100`), and executive lessons learned.
+  - Frontend modal mein **`Export ICS Report (PDF)`** button direct `GET /api/v1/incidents/{id}/report.pdf` trigger karta hai.
+  - `Dashboard.jsx` ab `allDisasters` (resolved incidents samet) `AnalyticsDashboard` ko pass karta hai taaki resolved incidents AAR list mein dikhein.
+- **CSV Export (`GET /api/v1/analytics/export/incidents/csv`)**: Streams all `Incident` records as `incidents_export.csv`.
 
-### 3. Historical Incident Trends & Heatmaps
-- City-wide spatial clustering (K-Means / DBSCAN density points) identify karta hai ki kaunse areas mein recurrent fire ya flood vulnerability zyada hai, taaki future resource depots strategically locate kiye ja sakein.
+*(Honesty Note: `Analytics` module mein K-Means/DBSCAN clustering, geographic heatmaps, ya dedicated MTTD/MTTA metrics implemented nahi hain.)*

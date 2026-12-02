@@ -1,51 +1,31 @@
-# 06. Predictive AI (Navbar: 🔮 Predictive AI)
+# 06. Predictive AI (Sidebar: 🔮 Predictive AI)
 
 ## 📌 Role & Purpose
-**Predictive AI** machine learning models aur mathematical decay/surge differential formulas use karke aane wale samay ka **Multi-Horizon Disaster Forecast** deta hai. Yeh responders ko reactive hone ke bajaye **proactive** banata hai.
+**Predictive AI** (`PredictiveDashboard.jsx`) multi-horizon forecasts (`+5m`, `+15m`, `+30m`, `+60m`) combine karta hai — casualty surge, hospital ER/ICU saturation, emergency fleet shortages, spatial fire/flood spread, proactive alerts, aur TreeSHAP Explainable AI.
 
 ---
 
-## ⚙️ How It Works (Technical Implementation)
+## ⚙️ How It Works (Dynamic Backend + Frontend Pipeline)
 
-### 1. Multi-Horizon Forecasting Engine (+5m, +15m, +30m, +60m)
-- **Source File**: `backend/app/modules/prediction/service.py`
-- Har active disaster ke liye 4 standard time horizons calculate kiye jaate hain:
-  - **+5m Horizon**: Immediate tactical tactical surge (first responders arriving).
-  - **+15m Horizon**: Evacuation congestion & initial triage peak.
-  - **+30m Horizon**: Secondary hazard triggers & hospital ER arrival waves.
-  - **+60m Horizon**: Macro saturation of city hospitals & mutual-aid fleet shortages.
+### 1. Live Input Fusion (`backend/app/modules/prediction/service.py`)
+`PredictionService.get_predictive_dashboard()` combine karta hai:
+1. **Database Entities**: `ACTIVE`, `REPORTED`, `INVESTIGATING`, aur `RESPONDING` incidents, operational `Hospital` beds/ICU, aur `RescueTeam` statuses.
+2. **Deployed Team Mitigation**: Actively dispatched/en-route/on-scene units (`DISPATCHED`, `ON_SCENE`, `DEPLOYED`, `EN_ROUTE`, `OPERATIONAL`) surge growth ko mitigate karte hain.
+3. **Live Digital Twin Telemetry**: `DigitalTwinEngine` se `tick_count`, `weather.condition`, `wind_speed_kmh`, `wind_direction_degrees`, `traffic.road_congestion_factor`, `blocked_roads_count`, aur live citizen counts (`injured`, `endangered`, `rescued`) pull karta hai.
+4. **Trained PyTorch LSTM Integration**: Agar `replay_manager` mein `>= 2` historical tick snapshots hain, toh `LSTMDisasterForecaster` (`weights/lstm_forecaster_weights.pt`, 2-layer `nn.LSTM` trained on 10,000 synthetic trajectories) `+5m/+15m/+30m/+60m` delta multipliers predict karta hai jo `TimeHorizonForecaster.forecast_casualties()` mein physics-based exponential progression ke saath blend hota hai.
 
-### 2. Casualty & Critical Patient Surge Projections
-- Mathematical model combines:
-  - Current verified casualties
-  - Affected population density
-  - Disaster type rate multiplier (Fire & Chemical plumes expand exponentially with wind)
-  - Formula:
-    $$C(t) = C_0 \cdot \left(1 + \frac{\text{wind\_speed}}{50}\right) \cdot e^{\lambda t}$$
-  - Example output: *Current: 31 casualties &rarr; +5m: 37 &rarr; +15m: 51 &rarr; +30m: 84 &rarr; +60m: 225*.
-  - Critical/ALS patients ratio estimate karke ambulances ko pre-stage kiya jata hai.
+### 2. Forecasting Modules (`backend/app/modules/prediction/forecaster.py`)
+- **Casualties (`forecast_casualties`)**: Exponential spread weighted by `DISASTER_GROWTH_FACTORS`, `SEVERITY_FACTORS`, `weather_severity`, deployed `team_mitigation`, `traffic_congestion` penalty, live citizen injuries, aur LSTM ratio.
+- **Hospital ER & ICU Saturation (`forecast_hospitals`)**: Operational facilities ke beds/ICU load ko incoming admissions ke hisaab se `+5m..+60m` horizons par project karta hai (`NORMAL | ELEVATED | WARNING | CRITICAL | OVERLOAD`) aur `expected_overload_minutes` flag karta hai.
+- **Fleet Demand & Shortages (`forecast_resources`)**: DB vehicle types normalize karta hai (`BOAT` -> `RESCUE_BOAT`, `AMBULANCE`, `FIRE_TRUCK`, `RESCUE_VAN`, `HAZMAT_UNIT`, `HELICOPTER`) aur congestion-adjusted demand vs available fleet calculate karta hai.
+- **Fire Spread & Flood Risk (`forecast_fire_spread`, `forecast_flood_risk`)**: Wind meteorological-to-downwind direction `(wind_from + 180) % 360`, spread velocity, concentric zones, aur rainfall-scaled inundation estimates compute karta hai.
+- **Predictive Alerts (`alerts.py`)**: Cooldown-deduplicated (`COOLDOWN_SECONDS = 120` in Redis/memory) `HOSPITAL_OVERLOAD`, `RESOURCE_SHORTAGE`, `CASUALTY_SURGE`, aur `DISASTER_SPREAD` alerts.
 
-### 3. Hospital ER & ICU Saturation Risk
-- Shahar ke sabhi operational hospitals (PGIMER, AIIMS Trauma, GMSH-16, Fortis, Safdarjung) ke live bed count ko project karta hai:
-  - Projected inflow rate vs. standard discharge rate.
-  - Jab kisi hospital ka ICU occupancy > 80% hone ki prediction hoti hai, warning alert raise hota hai:
-    `⚠️ Projected ICU saturation in ~60 min. Rerouting required.`
+### 3. XGBoost + TreeSHAP Explainability (`ml_intelligence/severity_model.py`, `xai.py`)
+- **7 Exact Features**: `estimated_casualties`, `critical_patients`, `affected_radius_meters`, `wind_speed_kmh`, `rainfall_mm`, `disaster_type`, `priority`.
+- **`shap.TreeExplainer`**: Exact log-odds margin Shapley contributions compute karta hai `0m` (`NOW`), `+5m`, `+15m`, `+30m`, `+60m` horizons ke liye (`horizon_explanations`) AND har tracked active hazard epicenter ke liye (`disaster_risk[i].severity_explanation`).
 
-### 4. Fleet Demand & Shortage Analysis
-- Active disasters ki aggregate requirement vs. available city fleet:
-  - E.g.: Required Ambulances: 11, Available: 4 &rarr; **Alert: -7 AMBULANCE SHORT**.
-  - E.g.: Required Fire Trucks: 9, Available: 5 &rarr; **Alert: -4 FIRE TRUCK SHORT**.
-  - Isse state emergency headquarters ko surrounding districts se backup call karne ka 30–45 minute ka advance notice mil jata hai.
-
-### 5. XGBoost Model & TreeSHAP Explainability (XAI)
-- **Source File**: `backend/app/modules/ml_intelligence/severity_model.py` & `xai.py`
-- **XGBoost Classifier**:
-  - Trained on multi-variate incident features: `estimated_casualties`, `critical_patients`, `affected_radius_meters`, `wind_speed_kmh`, `priority`, `rainfall_mm`.
-  - Confidence probability output (e.g. 97.8% High/Critical).
-- **TreeSHAP Feature Contributions**:
-  - SHAP (SHapley Additive exPlanations) exact log-odds contribution compute karta hai:
-    - `estimated_casualties: +1.04` (Most significant risk factor)
-    - `critical_patients: +0.52`
-    - `affected_radius_meters: -0.29`
-    - `wind_speed_kmh: +0.06`
-  - Dashboard par interactive Bar Chart render hota hai taaki koi prediction opaque na rahe.
+### 4. Dynamic Dashboard UI & RBAC (`PredictiveDashboard.jsx`)
+- Clicking **`+5m`, `+15m`, `+30m`, `+60m`** dynamically updates: Casualty KPI card, Hospital Risk KPI card, Fleet Shortage KPI card, Hospital & Fleet rows, Spatial Hazard Propagation cards (`onSelectIncident` jumps to map), aur TreeSHAP Bar Chart.
+- Live WebSocket subscriptions (`SIMULATION_TICK_DELTA`, `SIMULATION_TICK`, `INCIDENT_*`, `MISSION_UPDATED`, `prediction.updated`) aur manual `↻` button `?refresh=true` pass karke backend cache bypass karte hain.
+- Unauthenticated sessions ke liye `/predictions/dashboard` hospitals, resources, aur `OVERLOAD`/`SHORTAGE` alerts strip karta hai (UI `🔒 Authentication Required` banners dikhata hai).

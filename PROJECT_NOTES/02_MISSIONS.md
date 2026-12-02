@@ -1,34 +1,36 @@
-# 02. Missions (Navbar: 📡 Missions)
+# 02. Missions (Sidebar: 📡 Missions)
 
 ## 📌 Role & Purpose
-**Missions** tab active emergency deployments ka tactical control room hai. Jab koi rescue unit (Fire Truck, Ambulance, Hazmat) kisi disaster par dispatch hoti hai, toh ek **Mission (Resource Assignment)** create hota hai jiska in-flight tracking aur live lifecycle management yahan hota hai.
+**Missions** tab (`MissionControl.jsx`) active emergency deployments (`ResourceAssignment` records) ko track karta hai aur responders/commanders ko live status advance karne, AI SITREP generate karne, aur Hospital Medevac transfer calculate karne deta hai.
 
 ---
 
 ## ⚙️ How It Works (Technical Implementation)
 
 ### 1. Mission Lifecycle State Machine
-- **Source File**: `backend/app/services/assignment_service.py` & `backend/app/modules/resource/enums.py`
-- Missions strict state transitions follow karte hain taaki real-world coordination break na ho:
-  $$\text{ASSIGNED} \longrightarrow \text{EN\_ROUTE} \longrightarrow \text{ARRIVED} \longrightarrow \text{OPERATIONAL} \longrightarrow \text{MEDEVAC} \longrightarrow \text{COMPLETED}$$
-- Agar road blocked ho ya situation escalate ho jaye toh `CANCELLED` status trigger ho sakta hai.
-- **Double Dispatch Protection**: Ek rescue team ek waqt par sirf ek active mission execute kar sakti hai.
+- **Source Files**: `backend/app/services/assignment_service.py`, `backend/app/modules/resource/enums.py`, `backend/app/api/routes/missions.py`
+- **`AssignmentStatus` Enum**: `ASSIGNED`, `DISPATCHED`, `EN_ROUTE`, `ARRIVED`, `ON_SCENE`, `OPERATIONAL`, `MEDEVAC`, `STAGED`, `COMPLETED`, `CANCELLED`.
+- **Backend Enforced Transitions (`ALLOWED_TRANSITIONS`)**:
+  - `ASSIGNED` &rarr; `{DISPATCHED, EN_ROUTE, CANCELLED}`
+  - `DISPATCHED` &rarr; `{EN_ROUTE, ARRIVED, CANCELLED}`
+  - `EN_ROUTE` &rarr; `{ARRIVED, ON_SCENE, CANCELLED}`
+  - `ARRIVED` &rarr; `{ON_SCENE, OPERATIONAL, MEDEVAC, COMPLETED, CANCELLED}`
+  - `ON_SCENE` &rarr; `{OPERATIONAL, MEDEVAC, COMPLETED, CANCELLED}`
+  - `OPERATIONAL` &rarr; `{MEDEVAC, COMPLETED, CANCELLED}`
+  - `MEDEVAC` &rarr; `{COMPLETED, CANCELLED}`
+  - `COMPLETED`, `CANCELLED` &rarr; terminal.
+- **Row-Level Locking & Sync**: `AssignmentService` PostgreSQL `SELECT ... FOR UPDATE` locks ke saath double-dispatch block karta hai (`ACTIVE_MISSION_STATUSES`). Mission `COMPLETED`/`CANCELLED` hone par rescue team wapas `AVAILABLE` ho jati hai aur agar incident par koi aur active mission na ho toh incident `RESOLVED` (or `ACTIVE` on cancel) ho jata hai.
+- **Frontend Stepper (`MissionControl.jsx`)**: UI progress stepper `DISPATCHED -> EN_ROUTE -> ARRIVED -> OPERATIONAL -> MEDEVAC -> COMPLETED` render karta hai aur **`Focus Route`** click karne par map `activeRoute` `<Polyline>` focus karta hai. (Historical city replay scrubber **Digital Twin** tab mein hai, Missions tab mein nahi.)
 
-### 2. Autonomous Mission Monitoring Agent (`MissionOperationsAgent`)
+### 2. Autonomous Mission Agent (`MissionOperationsAgent`)
 - **Source File**: `backend/app/modules/ai/agents/mission_agent.py`
-- Background mein AI agent har active mission ko monitor karta hai:
-  - **ETA Slippage Detection**: Agar traffic ya road block hone ki wajah se unit ka expected arrival time 10+ minute delay ho jaye, toh AI anomaly alert generate karta hai.
-  - **Fuel / Battery Depletion Warning**: Long operations mein agar fuel/battery critical threshold (<20%) se neeche jaye toh replenishment trigger karta hai.
-  - **SITREP Synthesis**: Commander ke liye concise natural language situation report synthesize karta hai.
+- **Anomaly Detection (`monitor_all_missions` / `GET /api/v1/agents/mission/monitor-all`)**:
+  - **ETA Slippage**: `EN_ROUTE`/`DISPATCHED` missions jahan elapsed time `> est_eta * 1.5` (with fallback threshold) ho gaya ho.
+  - **Medical Mismatch**: `critical_patients > 5` par non-`AMBULANCE`/`HELICOPTER` unit assigned ho.
+  - **Light Crew Warning**: High/Critical incident par `members < 4`.
+  *(Note: Fuel/Battery `<15%` check static `EnergyLevelConstraint` mein hai jo AI Decision Engine candidates filter karta hai.)*
+- **SITREP Synthesis (`POST /api/v1/agents/mission/{assignment_id}/sitrep` ya `/api/v1/missions/{id}/sitrep`)**: Mission telemetry aur anomalies combine karke tactical SITREP aur next steps return karta hai (Ollama LLM + deterministic template fallback).
 
-### 3. Dynamic Medevac Allocation & Hospital Triage
-- **Source Route**: `POST /api/v1/agents/mission/{assignment_id}/medevac`
-- Jab on-scene responders critical patients encounter karte hain:
-  1. AI poore shahar ke operational hospitals ko query karta hai.
-  2. Multi-factor scoring run karta hai:
-     $$\text{Score} = w_1 \cdot \text{ICU\_Beds} + w_2 \cdot \text{Trauma\_Level} - w_3 \cdot \text{Road\_Distance\_KM}$$
-  3. Sabse optimal hospital recommend karta hai jahan critical patient transfer safe ho aur raste ka safe OSRM road geometry provide karta hai.
-
-### 4. Interactive Replay Scrubber & Waypoint Tracking
-- Vehicle ka real GPS trail map par animated polyline ke through track hota hai.
-- Commander turn-by-turn waypoints aur live speed inspect kar sakta hai.
+### 3. Dynamic Medevac Allocation & Road Routing
+- **Source Routes**: `POST /api/v1/missions/{assignment_id}/medevac` aur `POST /api/v1/agents/mission/{assignment_id}/medevac`
+- `MissionOperationsAgent.generate_medevac_recommendation` concurrently (`OSRMService.get_route` + Haversine fallback) operational hospitals evaluate karta hai based on distance, available ICU beds, general beds, aur trauma level, aur best + alternative hospitals + route geometry return karta hai.

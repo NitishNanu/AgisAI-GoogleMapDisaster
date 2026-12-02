@@ -61,13 +61,25 @@ class TimeHorizonForecaster:
         incidents: list[Any],
         weather_severity: float = 1.0,
         active_teams_count: int = 0,
+        live_injured: int = 0,
+        live_endangered: int = 0,
+        live_rescued: int = 0,
+        traffic_congestion: float = 1.0,
+        lstm_forecast: dict[str, Any] | None = None,
     ) -> CasualtyForecastDTO:
         """
         Projects casualty counts at 5m, 15m, 30m, and 60m horizons.
+        Combines DB incident telemetry, live Digital Twin citizen progression,
+        traffic/team mitigation dynamics, and optional PyTorch LSTM trajectory output.
         """
-        curr_cas = sum(getattr(i, "estimated_casualties", 0) or 0 for i in incidents)
-        curr_crit = sum(getattr(i, "critical_patients", 0) or 0 for i in incidents)
-        curr_inj = sum(getattr(i, "estimated_affected_people", 0) or 0 for i in incidents)
+        db_cas = sum(getattr(i, "estimated_casualties", 0) or 0 for i in incidents)
+        db_crit = sum(getattr(i, "critical_patients", 0) or 0 for i in incidents)
+        db_inj = sum(getattr(i, "estimated_affected_people", 0) or 0 for i in incidents)
+
+        # Incorporate live Digital Twin citizen states when simulation is active
+        curr_cas = db_cas + int(live_injured) + int(round(live_endangered * 0.25))
+        curr_crit = db_crit + max(0, int(round(live_injured * 0.35)))
+        curr_inj = db_inj + int(live_injured) + int(live_endangered)
 
         # Baseline minimums if incidents exist
         if incidents and curr_cas == 0:
@@ -84,20 +96,42 @@ class TimeHorizonForecaster:
                 * SEVERITY_FACTORS.get(getattr(i, "severity", "MEDIUM").upper(), 1.0)
                 for i in incidents
             )
+        elif live_injured > 0 or live_endangered > 0:
+            max_growth = 0.012
         else:
             max_growth = 0.0
 
-        # Mitigation factor from deployed rescue teams
-        mitigation = max(0.4, 1.0 - (active_teams_count * 0.04))
-        effective_growth_rate = max_growth * weather_severity * mitigation
+        # Mitigation factor from deployed rescue teams & rescued citizens, offset by road congestion
+        team_mitigation = max(0.38, 1.0 - (active_teams_count * 0.05) - min(0.18, live_rescued * 0.008))
+        congestion_penalty = min(1.45, max(1.0, float(traffic_congestion or 1.0) ** 0.25))
+        effective_growth_rate = max_growth * weather_severity * team_mitigation * congestion_penalty
+
+        lstm_cas_map = (lstm_forecast or {}).get("forecast_casualties") or {}
+        lstm_base = max(1.0, float(curr_cas or 1)) if lstm_cas_map else 1.0
 
         forecast_points: list[CasualtyHorizonForecast] = []
+        prev_cas = curr_cas
+        prev_crit = curr_crit
         for h in HORIZONS:
             growth_mult = math.exp(effective_growth_rate * h)
-            proj_cas = int(math.ceil(curr_cas * growth_mult))
-            proj_crit = int(math.ceil(curr_crit * math.exp(effective_growth_rate * 1.1 * h)))
-            proj_inj = int(math.ceil(curr_inj * growth_mult))
+
+            # Blend analytic physics growth with trained PyTorch LSTM trajectory when available
+            hz_key = f"{h}m"
+            if hz_key in lstm_cas_map and curr_cas > 0 and (lstm_forecast or {}).get("method") == "lstm":
+                lstm_val = float(lstm_cas_map[hz_key])
+                # Preserve directionality while respecting live baseline scale
+                lstm_ratio = max(1.0, lstm_val / max(1.0, float(lstm_cas_map.get("5m", lstm_val) or 1.0)))
+                blended_mult = (0.6 * growth_mult) + (0.4 * max(growth_mult * 0.85, lstm_ratio))
+            else:
+                blended_mult = growth_mult
+
+            proj_cas = max(prev_cas, int(math.ceil(curr_cas * blended_mult)))
+            proj_crit = max(prev_crit, int(math.ceil(curr_crit * math.exp(effective_growth_rate * 1.1 * h))))
+            proj_inj = int(math.ceil(curr_inj * blended_mult))
             proj_fatal = int(math.ceil(curr_fatal + (proj_crit * 0.05 * (h / 30.0))))
+
+            prev_cas = proj_cas
+            prev_crit = proj_crit
 
             confidence = max(0.60, round(0.95 - (h * 0.004), 2))
 
@@ -113,7 +147,7 @@ class TimeHorizonForecaster:
             )
 
         trend = "INCREASING" if effective_growth_rate > 0.005 else "STABLE"
-        if not incidents:
+        if not incidents and live_injured == 0 and live_endangered == 0:
             trend = "MINIMAL"
 
         return CasualtyForecastDTO(
@@ -224,49 +258,84 @@ class TimeHorizonForecaster:
         cls,
         resources: list[Any],
         incidents: list[Any],
+        traffic_congestion: float = 1.0,
     ) -> list[ResourceDemandForecastDTO]:
         """
-        Projects fleet requirements and shortages across vehicle types.
+        Projects fleet requirements and shortages across real and emergency vehicle categories.
         """
-        categories = ["AMBULANCE", "FIRE_TRUCK", "RESCUE_BOAT", "POLICE_PATROL", "DRONE"]
+        alias_map = {
+            "BOAT": "RESCUE_BOAT",
+            "RESCUE_BOAT": "RESCUE_BOAT",
+        }
+        base_categories = ["AMBULANCE", "FIRE_TRUCK", "RESCUE_BOAT", "RESCUE_VAN", "HAZMAT_UNIT", "HELICOPTER"]
+        present_types = {
+            alias_map.get(str(getattr(r, "vehicle_type", "")).upper(), str(getattr(r, "vehicle_type", "")).upper())
+            for r in resources
+            if getattr(r, "vehicle_type", "")
+        }
+        categories = [c for c in base_categories if c in ("AMBULANCE", "FIRE_TRUCK", "RESCUE_BOAT") or c in present_types]
+        for pt in sorted(present_types):
+            if pt and pt not in categories:
+                categories.append(pt)
+
         results: list[ResourceDemandForecastDTO] = []
 
         total_critical = sum(getattr(i, "critical_patients", 0) or 0 for i in incidents)
         total_incidents = len(incidents)
+        congestion_mult = min(1.35, max(1.0, float(traffic_congestion or 1.0) ** 0.2))
 
         for cat in categories:
-            matching = [r for r in resources if getattr(r, "vehicle_type", "").upper() == cat]
+            matching = [
+                r for r in resources
+                if alias_map.get(str(getattr(r, "vehicle_type", "")).upper(), str(getattr(r, "vehicle_type", "")).upper()) == cat
+            ]
             avail = len(
-                [r for r in matching if getattr(r, "status", "AVAILABLE").upper() == "AVAILABLE"]
+                [r for r in matching if str(getattr(r, "status", "AVAILABLE")).upper() == "AVAILABLE"]
             )
             deployed = len(matching) - avail
 
-            # Demand baseline
+            # Demand baseline aligned with active incident mix
             if cat == "AMBULANCE":
-                base_req = max(1, int(math.ceil(total_critical * 0.8 + total_incidents * 0.5)))
+                base_req = max(1, int(math.ceil((total_critical * 0.8 + total_incidents * 0.5) * congestion_mult)))
             elif cat == "FIRE_TRUCK":
                 fire_cnt = len(
                     [
                         i
                         for i in incidents
-                        if getattr(i, "disaster_type", "").upper()
-                        in ["FIRE", "WILDFIRE", "GAS_LEAK"]
+                        if str(getattr(i, "disaster_type", "")).upper()
+                        in ["FIRE", "WILDFIRE", "GAS_LEAK", "BUILDING_COLLAPSE"]
                     ]
                 )
-                base_req = max(1, fire_cnt * 2) if fire_cnt > 0 else 1
+                base_req = max(1, int(math.ceil(fire_cnt * 2 * congestion_mult))) if fire_cnt > 0 else 1
             elif cat == "RESCUE_BOAT":
                 flood_cnt = len(
                     [
                         i
                         for i in incidents
-                        if getattr(i, "disaster_type", "").upper() in ["FLOOD", "STORM", "TSUNAMI"]
+                        if str(getattr(i, "disaster_type", "")).upper() in ["FLOOD", "STORM", "TSUNAMI"]
                     ]
                 )
                 base_req = max(1, flood_cnt * 2) if flood_cnt > 0 else 0
-            elif cat == "POLICE_PATROL":
-                base_req = max(1, total_incidents)
+            elif cat == "HAZMAT_UNIT":
+                haz_cnt = len(
+                    [
+                        i
+                        for i in incidents
+                        if str(getattr(i, "disaster_type", "")).upper() in ["HAZMAT", "GAS_LEAK", "INDUSTRIAL_ACCIDENT"]
+                    ]
+                )
+                base_req = max(1, haz_cnt * 2) if haz_cnt > 0 else 0
+            elif cat == "RESCUE_VAN":
+                struct_cnt = len(
+                    [
+                        i
+                        for i in incidents
+                        if str(getattr(i, "disaster_type", "")).upper() in ["EARTHQUAKE", "BUILDING_COLLAPSE", "ACCIDENT", "LANDSLIDE"]
+                    ]
+                )
+                base_req = max(1, struct_cnt + total_incidents // 2) if total_incidents > 0 else 0
             else:
-                base_req = max(1, int(math.ceil(total_incidents * 0.5)))
+                base_req = max(1, int(math.ceil(total_incidents * 0.4)))
 
             if not incidents:
                 base_req = 0
@@ -327,11 +396,14 @@ class TimeHorizonForecaster:
         cls,
         incidents: list[Any],
         weather_severity: float = 1.0,
+        traffic_congestion: float = 1.0,
+        deployed_teams_count: int = 0,
     ) -> list[DisasterRiskForecastDTO]:
         """
         Projects composite spatial risk and propagation radius for active incidents.
         """
         results: list[DisasterRiskForecastDTO] = []
+        mitigation = max(0.75, 1.0 - (deployed_teams_count * 0.03))
         for inc in incidents:
             d_type = getattr(inc, "disaster_type", "OTHER").upper()
             sev = getattr(inc, "severity", "MEDIUM").upper()
@@ -340,8 +412,9 @@ class TimeHorizonForecaster:
             sev_mult = SEVERITY_FACTORS.get(sev, 1.0)
             base_growth = DISASTER_GROWTH_FACTORS.get(d_type, 0.005)
 
+            cong_boost = max(0.0, (float(traffic_congestion or 1.0) - 1.0) * 0.04)
             score = min(
-                0.98, max(0.15, (sev_mult / 2.5) * 0.6 + (weather_severity - 1.0) * 0.2 + 0.2)
+                0.98, max(0.15, ((sev_mult / 2.5) * 0.6 + (weather_severity - 1.0) * 0.2 + 0.2 + cong_boost) * mitigation)
             )
 
             if score >= 0.75:
@@ -355,7 +428,7 @@ class TimeHorizonForecaster:
 
             radius_forecast: dict[str, float] = {}
             for h in HORIZONS:
-                exp_rad = radius * (1.0 + (base_growth * weather_severity * h))
+                exp_rad = radius * (1.0 + (base_growth * weather_severity * mitigation * h))
                 radius_forecast[f"{h}m"] = round(exp_rad, 1)
 
             factors = [
@@ -363,10 +436,14 @@ class TimeHorizonForecaster:
                 f"Severity rating: {sev}",
                 f"Environmental multiplier: {weather_severity:.1f}x",
             ]
+            if float(traffic_congestion or 1.0) > 1.2:
+                factors.append(f"Road congestion: {traffic_congestion:.2f}x")
+            if deployed_teams_count > 0:
+                factors.append(f"Active containment: {deployed_teams_count} unit(s)")
             if getattr(inc, "critical_patients", 0) > 0:
                 factors.append(f"{inc.critical_patients} critical patients at scene")
 
-            trend = "INCREASING" if base_growth > 0.008 else "STABLE"
+            trend = "INCREASING" if (base_growth * mitigation) > 0.008 else "STABLE"
 
             results.append(
                 DisasterRiskForecastDTO(

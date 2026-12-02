@@ -66,10 +66,15 @@ router = APIRouter(prefix="/predictions", tags=["AI & Prediction Engine"])
 )
 def get_predictive_dashboard(
     simulation_id: str | None = Query(None, description="Optional simulation ID"),
+    refresh: bool = Query(False, description="Bypass short-lived telemetry cache for immediate live recalculation"),
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ) -> ApiResponse[PredictiveDashboardResponse]:
-    result = PredictionService.get_predictive_dashboard(db, simulation_id=simulation_id)
+    result = PredictionService.get_predictive_dashboard(
+        db,
+        simulation_id=simulation_id,
+        use_cache=not refresh,
+    )
     # If unauthenticated, strip sensitive hospital capacity and fleet shortfall details
     if current_user is None:
         result.hospitals = []

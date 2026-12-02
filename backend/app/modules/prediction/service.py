@@ -90,6 +90,18 @@ class PredictionService:
     _cached_dashboard: dict[str, Any] = {}
     _cache_timestamp: float = 0.0
 
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Invalidate both in-memory and Redis predictive dashboard caches."""
+        cls._cached_dashboard = {}
+        cls._cache_timestamp = 0.0
+        try:
+            r = get_redis()
+            if r:
+                r.delete("aegis:cache:predictive_dashboard")
+        except Exception:
+            pass
+
     # --- Predictive Intelligence Dashboard ----------------------------------
 
     @classmethod
@@ -127,26 +139,99 @@ class PredictionService:
         hospitals = db.query(Hospital).filter(Hospital.is_operational.is_(True)).all()
         resources = db.query(RescueTeam).all()
 
-        # Digital twin environmental context
+        # Digital twin environmental & citizen context
         twin = DigitalTwinEngine()
         weather_sev = 1.0
+        weather_cond = "CLEAR"
         wind_spd = 15.0
         wind_dir = 45.0
         rain_mm = 0.0
-        if twin and hasattr(twin, "weather") and twin.weather:
-            w = twin.weather
-            wind_spd = getattr(w, "wind_speed_kmh", 15.0) or 15.0
-            wind_dir = getattr(w, "wind_direction_degrees", 45.0) or 45.0
-            rain_mm = getattr(w, "rainfall_mm", 0.0) or 0.0
-            if getattr(w, "condition", "") in ["THUNDERSTORM", "HEAVY_RAIN", "STORM"]:
-                weather_sev = 1.5
+        traffic_congestion = 1.0
+        blocked_roads_count = 0
+        sim_tick = 0
+        live_injured = 0
+        live_endangered = 0
+        live_rescued = 0
 
-        # 2. Run Forecasting Engines
-        active_teams_cnt = len([r for r in resources if r.status == "DEPLOYED"])
+        if twin:
+            sim_tick = getattr(twin, "tick_count", 0) or 0
+            if getattr(twin, "weather", None):
+                w = twin.weather
+                weather_cond = str(getattr(w, "condition", "CLEAR") or "CLEAR").upper()
+                wind_spd = getattr(w, "wind_speed_kmh", 15.0) or 15.0
+                wind_dir = getattr(w, "wind_direction_degrees", 45.0) or 45.0
+                rain_mm = getattr(w, "rainfall_mm", 0.0) or 0.0
+                if rain_mm == 0.0:
+                    if weather_cond in ("STORM", "THUNDERSTORM"):
+                        rain_mm = 45.0
+                    elif weather_cond in ("RAIN", "HEAVY_RAIN"):
+                        rain_mm = 18.0
+                if weather_cond in ("THUNDERSTORM", "HEAVY_RAIN", "STORM") or wind_spd >= 45.0:
+                    weather_sev = 1.5
+                elif weather_cond == "RAIN" or wind_spd >= 28.0:
+                    weather_sev = 1.2
+
+            if getattr(twin, "traffic", None):
+                traffic_congestion = float(getattr(twin.traffic, "road_congestion_factor", 1.0) or 1.0)
+                blocked_roads_count = int(getattr(twin.traffic, "blocked_roads_count", 0) or 0)
+
+            citizens = getattr(twin, "citizens", None) or []
+            if citizens and sim_tick > 0:
+                for c in citizens:
+                    st = str(getattr(getattr(c, "status", ""), "value", getattr(c, "status", ""))).upper()
+                    if st == "INJURED":
+                        live_injured += 1
+                    elif st == "ENDANGERED":
+                        live_endangered += 1
+                    elif st == "RESCUED":
+                        live_rescued += 1
+
+        # 2. Run Forecasting Engines (incorporating deployed units & PyTorch LSTM trajectory)
+        active_teams_cnt = len([
+            r for r in resources
+            if str(getattr(r, "status", "")).upper() in ("DISPATCHED", "ON_SCENE", "DEPLOYED", "EN_ROUTE", "OPERATIONAL")
+        ])
+
+        lstm_forecast = None
+        forecast_method = "analytic"
+        try:
+            from app.modules.ml_intelligence.lstm_forecaster import LSTMDisasterForecaster
+            from app.modules.simulation.replay import replay_manager
+
+            history_snaps = replay_manager.get_history(limit=6)
+            base_rad = max([float(getattr(i, "affected_radius_meters", 500.0) or 500.0) for i in incidents], default=500.0)
+            db_cas_total = sum(getattr(i, "estimated_casualties", 0) or 0 for i in incidents)
+            db_crit_total = sum(getattr(i, "critical_patients", 0) or 0 for i in incidents)
+
+            lstm_history = []
+            for snap in history_snaps:
+                inj_c = getattr(snap, "injured_citizens", 0) or 0
+                end_c = getattr(snap, "endangered_citizens", 0) or 0
+                lstm_history.append({
+                    "casualties": db_cas_total + inj_c + round(end_c * 0.25),
+                    "critical": db_crit_total + round(inj_c * 0.35),
+                    "radius_meters": base_rad,
+                    "active_teams": active_teams_cnt,
+                })
+            if len(lstm_history) >= 2:
+                lstm_forecast = LSTMDisasterForecaster.get_instance().forecast_trajectory(
+                    history=lstm_history,
+                    baseline_casualties=float(db_cas_total + live_injured),
+                    baseline_radius=base_rad,
+                )
+                forecast_method = lstm_forecast.get("method", "analytic")
+        except Exception as lstm_err:
+            _log.debug("lstm_dashboard_integration_skipped", error=str(lstm_err))
+
         casualties = TimeHorizonForecaster.forecast_casualties(
             incidents=incidents,
             weather_severity=weather_sev,
             active_teams_count=active_teams_cnt,
+            live_injured=live_injured,
+            live_endangered=live_endangered,
+            live_rescued=live_rescued,
+            traffic_congestion=traffic_congestion,
+            lstm_forecast=lstm_forecast,
         )
         hosp_forecasts = TimeHorizonForecaster.forecast_hospitals(
             hospitals=hospitals,
@@ -155,10 +240,13 @@ class PredictionService:
         res_forecasts = TimeHorizonForecaster.forecast_resources(
             resources=resources,
             incidents=incidents,
+            traffic_congestion=traffic_congestion,
         )
         risk_forecasts = TimeHorizonForecaster.forecast_disaster_risk(
             incidents=incidents,
             weather_severity=weather_sev,
+            traffic_congestion=traffic_congestion,
+            deployed_teams_count=active_teams_cnt,
         )
         fire_forecasts = TimeHorizonForecaster.forecast_fire_spread(
             incidents=incidents,
@@ -281,6 +369,20 @@ class PredictionService:
             model_metadata=meta,
             severity_explanation=severity_explanation,
             horizon_explanations=horizon_explanations,
+            simulation_context={
+                "tick_count": sim_tick,
+                "weather_condition": weather_cond,
+                "wind_speed_kmh": round(float(wind_spd), 1),
+                "wind_direction_degrees": round(float(wind_dir), 1),
+                "weather_severity_multiplier": weather_sev,
+                "traffic_congestion_factor": round(traffic_congestion, 2),
+                "blocked_roads_count": blocked_roads_count,
+                "deployed_teams_count": active_teams_cnt,
+                "live_injured_citizens": live_injured,
+                "live_endangered_citizens": live_endangered,
+                "live_rescued_citizens": live_rescued,
+                "forecast_engine": forecast_method.upper(),
+            },
         )
 
         dumped_dashboard = response.model_dump(mode="json")
@@ -326,15 +428,23 @@ class PredictionService:
         return response
 
     @classmethod
+    def _active_incidents(cls, db: Session) -> list[Incident]:
+        return (
+            db.query(Incident)
+            .filter(Incident.status.in_(["ACTIVE", "REPORTED", "INVESTIGATING", "RESPONDING"]))
+            .all()
+        )
+
+    @classmethod
     def get_casualty_forecast(cls, db: Session) -> CasualtyForecastDTO:
         """Returns dedicated casualty & patient forecast."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         return TimeHorizonForecaster.forecast_casualties(incidents)
 
     @classmethod
     def get_hospital_forecast(cls, db: Session) -> list[HospitalLoadForecastDTO]:
         """Returns dedicated hospital saturation forecast."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         hospitals = db.query(Hospital).filter(Hospital.is_operational.is_(True)).all()
         cas = TimeHorizonForecaster.forecast_casualties(incidents)
         return TimeHorizonForecaster.forecast_hospitals(hospitals, cas)
@@ -342,14 +452,14 @@ class PredictionService:
     @classmethod
     def get_resource_forecast(cls, db: Session) -> list[ResourceDemandForecastDTO]:
         """Returns dedicated resource demand forecast."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         resources = db.query(RescueTeam).all()
         return TimeHorizonForecaster.forecast_resources(resources, incidents)
 
     @classmethod
     def get_risk_forecast(cls, db: Session) -> list[DisasterRiskForecastDTO]:
         """Returns dedicated disaster risk forecast."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         return TimeHorizonForecaster.forecast_disaster_risk(incidents)
 
     @classmethod
@@ -360,7 +470,7 @@ class PredictionService:
         wind_speed_kmh: float | None = None,
     ) -> list[FireSpreadForecastDTO]:
         """Returns spatial fire spread zones."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         twin = DigitalTwinEngine()
         if wind_speed_kmh is None:
             wind_speed_kmh = 15.0
@@ -379,7 +489,7 @@ class PredictionService:
     @classmethod
     def get_flood_risk_forecast(cls, db: Session) -> list[FloodRiskForecastDTO]:
         """Returns flood inundation risk."""
-        incidents = db.query(Incident).filter(Incident.status.in_(["ACTIVE", "REPORTED"])).all()
+        incidents = cls._active_incidents(db)
         return TimeHorizonForecaster.forecast_flood_risk(incidents)
 
     # --- Prediction Persistence & Outcomes -----------------------------------

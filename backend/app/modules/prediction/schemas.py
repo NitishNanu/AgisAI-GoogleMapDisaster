@@ -182,6 +182,7 @@ class PredictiveDashboardResponse(BaseModel):
     model_metadata: ModelMetadataDTO
     severity_explanation: dict[str, Any] | None = None
     horizon_explanations: dict[str, Any] = Field(default_factory=dict)
+    simulation_context: dict[str, Any] = Field(default_factory=dict)
 
 
 # -------------------------------------------------------------------------

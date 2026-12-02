@@ -11,10 +11,13 @@ const predictionService = {
   /**
    * Fetch consolidated command-center predictive dashboard payload.
    * @param {string} [simulationId]
+   * @param {boolean} [refresh]
    * @returns {Promise<{success: boolean, data: object}>}
    */
-  async getPredictiveDashboard(simulationId = null) {
-    const params = simulationId ? { simulation_id: simulationId } : {};
+  async getPredictiveDashboard(simulationId = null, refresh = false) {
+    const params = {};
+    if (simulationId) params.simulation_id = simulationId;
+    if (refresh) params.refresh = true;
     const response = await api.get('/predictions/dashboard', { params });
     return response.data;
   },

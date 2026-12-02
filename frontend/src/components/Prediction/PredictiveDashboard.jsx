@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import predictionService from '../../services/predictionService';
 import wsManager from '../../services/websocketManager';
 import TreeSHAPBarChart from '../Common/TreeSHAPBarChart';
@@ -159,13 +159,15 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
   const [alertFilter, setAlertFilter] = useState('ALL');
   const [expandedAlertId, setExpandedAlertId] = useState(null);
   const [selectedShapIncidentId, setSelectedShapIncidentId] = useState('HORIZON');
+  const hasDataRef = useRef(false);
 
-  const fetchDashboard = useCallback(async (isBackground = false) => {
+  const fetchDashboard = useCallback(async (isBackground = false, forceRefresh = false) => {
     try {
       if (!isBackground) setLoading(true);
-      const res = await predictionService.getPredictiveDashboard(simulationId);
+      const res = await predictionService.getPredictiveDashboard(simulationId, forceRefresh);
       if (res && res.data) {
         setData(res.data);
+        hasDataRef.current = true;
         setLastFetched(Date.now());
         setError(null);
       }
@@ -173,37 +175,45 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
       console.error('Failed to fetch predictive dashboard:', err);
       if (err?.response?.status === 401 || err?.status === 401) {
         setError('Login required to access detailed predictive telemetry.');
-      } else if (!data) {
+      } else if (!hasDataRef.current) {
         setError('Predictive Intelligence engine currently unavailable.');
       }
     } finally {
       if (!isBackground) setLoading(false);
     }
-  }, [simulationId, data]);
+  }, [simulationId]);
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard(false, false);
 
     // Real-time WebSocket prediction telemetry
     const unsubPred = wsManager.subscribe('prediction.updated', (eventData) => {
       if (eventData) {
         setData(eventData);
+        hasDataRef.current = true;
         setLastFetched(Date.now());
         setError(null);
       }
     });
 
-    const unsubSim = wsManager.subscribe('SIMULATION_TICK', () => {
-      fetchDashboard(true);
-    });
+    const triggerLiveRefresh = () => fetchDashboard(true, true);
+    const unsubSim = wsManager.subscribe('SIMULATION_TICK', triggerLiveRefresh);
+    const unsubSimDelta = wsManager.subscribe('SIMULATION_TICK_DELTA', triggerLiveRefresh);
+    const unsubIncCreated = wsManager.subscribe('INCIDENT_CREATED', triggerLiveRefresh);
+    const unsubIncUpdated = wsManager.subscribe('INCIDENT_UPDATED', triggerLiveRefresh);
+    const unsubMissionUpdated = wsManager.subscribe('MISSION_UPDATED', triggerLiveRefresh);
 
     const interval = setInterval(() => {
-      fetchDashboard(true);
-    }, 30000);
+      fetchDashboard(true, true);
+    }, 15000);
 
     return () => {
       if (typeof unsubPred === 'function') unsubPred();
       if (typeof unsubSim === 'function') unsubSim();
+      if (typeof unsubSimDelta === 'function') unsubSimDelta();
+      if (typeof unsubIncCreated === 'function') unsubIncCreated();
+      if (typeof unsubIncUpdated === 'function') unsubIncUpdated();
+      if (typeof unsubMissionUpdated === 'function') unsubMissionUpdated();
       clearInterval(interval);
     };
   }, [fetchDashboard]);
@@ -270,15 +280,31 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
   const hospitals = data?.hospitals || [];
   const resources = data?.resources || [];
   const disasterRisks = data?.disaster_risk || [];
+  const fireSpreads = data?.fire_spread || [];
+  const floodRisks = data?.flood_risk || [];
+  const simCtx = data?.simulation_context || {};
   const meta = data?.model_metadata;
 
-  const cas30 = casualties?.forecast?.find((f) => f.horizon_minutes === 30);
+  const activeCasualtyPt =
+    casualties?.forecast?.find((f) => f.horizon_minutes === selectedHorizon) ||
+    casualties?.forecast?.[casualties.forecast.length - 1];
   const casGrowthPct = casualties?.current_casualties
-    ? Math.round((((cas30?.expected_casualties || casualties.current_casualties) - casualties.current_casualties) / casualties.current_casualties) * 100)
+    ? Math.round((((activeCasualtyPt?.expected_casualties || casualties.current_casualties) - casualties.current_casualties) / casualties.current_casualties) * 100)
     : 0;
 
-  const overloadedHospitals = hospitals.filter((h) => h.status === 'OVERLOAD' || h.status === 'CRITICAL');
-  const criticalShortages = resources.filter((r) => r.shortage_risk_level === 'CRITICAL' || r.shortage_risk_level === 'HIGH');
+  const overloadedHospitals = hospitals.filter((h) => {
+    const pt = h.forecast?.find((f) => f.horizon_minutes === selectedHorizon);
+    const st = pt?.status || h.status;
+    return st === 'OVERLOAD' || st === 'CRITICAL' || pt?.is_overloaded;
+  });
+  const criticalShortages = resources.filter((r) => {
+    const pt = r.forecast?.find((f) => f.horizon_minutes === selectedHorizon);
+    if (pt) return (pt.projected_shortage || 0) > 0 || pt.urgency_level === 'CRITICAL' || pt.urgency_level === 'HIGH';
+    return r.shortage_risk_level === 'CRITICAL' || r.shortage_risk_level === 'HIGH';
+  });
+  const avgRiskPct = disasterRisks.length
+    ? Math.round((disasterRisks.reduce((acc, d) => acc + (d.risk_score || 0), 0) / disasterRisks.length) * 100)
+    : 0;
 
   return (
     <div className="predictive-dashboard-wrapper">
@@ -296,10 +322,29 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
             <span className="pred-meta-pill model">
               Model: {meta?.model_name} (v{meta?.model_version})
             </span>
+            {simCtx?.forecast_engine && (
+              <span className="pred-meta-pill model">
+                Engine: {simCtx.forecast_engine}
+              </span>
+            )}
             <span className={`pred-meta-pill stale ${secondsAgo > 30 ? 'warning' : ''}`}>
               Updated {secondsAgo}s ago
             </span>
           </div>
+          {(simCtx.tick_count > 0 || simCtx.weather_condition) && (
+            <div className="pred-meta-row" style={{ marginTop: '6px' }}>
+              <span className="pred-meta-pill">Tick #{simCtx.tick_count ?? 0}</span>
+              <span className="pred-meta-pill">
+                Weather: {simCtx.weather_condition || 'CLEAR'} ({simCtx.wind_speed_kmh ?? 15} km/h)
+              </span>
+              <span className="pred-meta-pill">
+                Traffic: {simCtx.traffic_congestion_factor ?? 1.0}x
+              </span>
+              <span className="pred-meta-pill">
+                Deployed Units: {simCtx.deployed_teams_count ?? 0}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="pred-header-controls">
@@ -315,7 +360,11 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
               </button>
             ))}
           </div>
-          <button className="pred-refresh-btn" onClick={() => fetchDashboard()} title="Refresh telemetry">
+          <button
+            className="pred-refresh-btn"
+            onClick={() => fetchDashboard(false, true)}
+            title="Refresh live telemetry"
+          >
             ↻
           </button>
         </div>
@@ -325,15 +374,17 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
       <div className="pred-kpi-grid">
         <div className="pred-kpi-card danger">
           <div className="kpi-top">
-            <span className="kpi-label">Projected Casualties (+30m)</span>
+            <span className="kpi-label">Projected Casualties (+{selectedHorizon}m)</span>
             <span className="kpi-badge growth">+{casGrowthPct}%</span>
           </div>
           <div className="kpi-value-row">
-            <span className="kpi-num">{cas30?.expected_casualties ?? casualties?.current_casualties ?? 0}</span>
-            <span className="kpi-sub">Current: {casualties?.current_casualties ?? 0}</span>
+            <span className="kpi-num">{activeCasualtyPt?.expected_casualties ?? casualties?.current_casualties ?? 0}</span>
+            <span className="kpi-sub">
+              Current: {casualties?.current_casualties ?? 0} • Critical: {activeCasualtyPt?.critical_patients ?? casualties?.current_critical ?? 0}
+            </span>
           </div>
           <div className="kpi-bar-bg">
-            <div className="kpi-bar-fill danger" style={{ width: `${Math.min(100, (cas30?.expected_casualties || 1) * 3)}%` }} />
+            <div className="kpi-bar-fill danger" style={{ width: `${Math.min(100, (activeCasualtyPt?.expected_casualties || 1) * 1.5)}%` }} />
           </div>
         </div>
 
@@ -347,7 +398,7 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
           <div className="kpi-value-row">
             <span className="kpi-num">{hospitals.length === 0 ? '🔒' : overloadedHospitals.length}</span>
             <span className="kpi-sub">
-              {hospitals.length === 0 ? 'Login to view ICU capacity' : `of ${hospitals.length} active facilities`}
+              {hospitals.length === 0 ? 'Login to view ICU capacity' : `of ${hospitals.length} active facilities (+${selectedHorizon}m)`}
             </span>
           </div>
           <div className="kpi-bar-bg">
@@ -368,7 +419,7 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
           <div className="kpi-value-row">
             <span className="kpi-num">{resources.length === 0 ? '🔒' : criticalShortages.length}</span>
             <span className="kpi-sub">
-              {resources.length === 0 ? 'Login to view fleet demand' : 'vehicle categories'}
+              {resources.length === 0 ? 'Login to view fleet demand' : `vehicle categories (+${selectedHorizon}m)`}
             </span>
           </div>
           <div className="kpi-bar-bg">
@@ -382,15 +433,60 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
         <div className="pred-kpi-card secondary">
           <div className="kpi-top">
             <span className="kpi-label">Active Hazards Tracked</span>
-            <span className="kpi-badge stable">MONITORED</span>
+            <span className="kpi-badge stable">{avgRiskPct > 0 ? `${avgRiskPct}% AVG RISK` : 'MONITORED'}</span>
           </div>
           <div className="kpi-value-row">
             <span className="kpi-num">{disasterRisks.length}</span>
             <span className="kpi-sub">epicenters evaluated</span>
           </div>
           <div className="kpi-bar-bg">
-            <div className="kpi-bar-fill secondary" style={{ width: '70%' }} />
+            <div className="kpi-bar-fill secondary" style={{ width: `${avgRiskPct || (disasterRisks.length ? 40 : 0)}%` }} />
           </div>
+        </div>
+      </div>
+
+      {/* Plain-English Commander Summary */}
+      <div
+        className="pred-panel"
+        style={{
+          marginBottom: '16px',
+          background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.75))',
+          border: '1px solid rgba(56, 189, 248, 0.3)',
+          padding: '14px 16px',
+        }}
+      >
+        <div style={{ fontSize: '12px', fontWeight: 700, color: '#38bdf8', marginBottom: '6px', letterSpacing: '0.03em' }}>
+          📋 PLAIN-ENGLISH SITUATION BRIEF (+{selectedHorizon}m OUTLOOK)
+        </div>
+        <div style={{ fontSize: '13px', color: '#e2e8f0', lineHeight: 1.55 }}>
+          <div>
+            • <strong>People Impact:</strong> Currently <strong>{casualties?.current_casualties ?? 0}</strong> injured/casualties across <strong>{disasterRisks.length}</strong> active disasters — projected to reach <strong>{activeCasualtyPt?.expected_casualties ?? casualties?.current_casualties ?? 0}</strong> ({casGrowthPct >= 0 ? `+${casGrowthPct}%` : `${casGrowthPct}%`}) in <strong>+{selectedHorizon} minutes</strong> if left uncontained.
+          </div>
+          {hospitals.length > 0 && (
+            <div>
+              • <strong>Hospitals:</strong>{' '}
+              {overloadedHospitals.length > 0
+                ? `${overloadedHospitals.length} hospital(s) (${overloadedHospitals.slice(0, 3).map((h) => h.name).join(', ')}) are at critical load by +${selectedHorizon}m — redirect ambulances to open facilities.`
+                : (() => {
+                    const watchList = hospitals.filter((h) => h.expected_overload_minutes);
+                    return watchList.length > 0
+                      ? `Manageable at +${selectedHorizon}m, but watch ${watchList.slice(0, 3).map((h) => h.name).join(', ')} (nearing ICU saturation in ~${Math.round(watchList[0].expected_overload_minutes)}m).`
+                      : `All ${hospitals.length} hospitals have safe bed capacity at +${selectedHorizon}m.`;
+                  })()}
+            </div>
+          )}
+          {resources.length > 0 && (
+            <div>
+              • <strong>Backup Needed:</strong>{' '}
+              {criticalShortages.length > 0
+                ? `${criticalShortages.map((r) => {
+                    const pt = r.forecast?.find((f) => f.horizon_minutes === selectedHorizon);
+                    const sh = pt?.projected_shortage ?? 0;
+                    return sh > 0 ? `${r.resource_type.replace('_', ' ')} (-${sh})` : r.resource_type.replace('_', ' ');
+                  }).join(', ')} short of ideal demand — call mutual-aid backup early.`
+                : `Current fleet meets projected +${selectedHorizon}m demand.`}
+            </div>
+          )}
         </div>
       </div>
 
@@ -660,6 +756,87 @@ export default function PredictiveDashboard({ onSelectIncident, simulationId }) 
               })`}
             />
           </div>
+
+          {/* Spatial Hazard & Propagation Forecast (+5m/+15m/+30m/+60m) */}
+          {disasterRisks.length > 0 && (
+            <div className="pred-panel" style={{ marginTop: '16px' }}>
+              <div className="pred-panel-header">
+                <div className="panel-title">
+                  <span>🌪️ Active Hazard Propagation (+{selectedHorizon}m)</span>
+                </div>
+                <span className="panel-sub">Click to inspect TreeSHAP or map</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {disasterRisks.map((dr) => {
+                  const spreadM = dr.spread_radius_forecast?.[`${selectedHorizon}m`];
+                  const fireMatch = fireSpreads.find((fs) => fs.incident_id === dr.incident_id);
+                  const fireZone = fireMatch?.zones?.find((z) => z.horizon_minutes === selectedHorizon);
+                  const floodMatch = floodRisks.find((fl) => fl.incident_id === dr.incident_id);
+                  const riskPct = Math.round((dr.risk_score || 0) * 100);
+                  const isSelectedTarget = String(selectedShapIncidentId) === String(dr.incident_id);
+
+                  return (
+                    <div
+                      key={dr.incident_id}
+                      onClick={() => setSelectedShapIncidentId(String(dr.incident_id))}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        background: isSelectedTarget ? 'rgba(56, 189, 248, 0.12)' : 'rgba(15, 23, 42, 0.65)',
+                        border: isSelectedTarget ? '1px solid #38bdf8' : '1px solid #1e293b',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600 }}>
+                          <span>#{dr.incident_id} {dr.disaster_type}</span>
+                          <span className={`alert-sev-badge ${(dr.risk_level || 'moderate').toLowerCase()}`}>
+                            {dr.risk_level || dr.severity} ({riskPct}%)
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                          {spreadM ? `Projected radius (+${selectedHorizon}m): ${Math.round(spreadM)}m` : `Severity: ${dr.severity}`}
+                          {fireMatch && fireZone ? ` • Fire downwind ${fireMatch.spread_direction_degrees}° (${fireMatch.spread_velocity_kmh} km/h)` : ''}
+                          {floodMatch ? ` • Water: ${floodMatch.water_level_meters}m (${floodMatch.evacuation_urgency})` : ''}
+                        </div>
+                      </div>
+                      {typeof onSelectIncident === 'function' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectIncident({
+                              id: dr.incident_id,
+                              disaster_type: dr.disaster_type,
+                              severity: dr.severity,
+                              latitude: dr.latitude,
+                              longitude: dr.longitude,
+                            });
+                          }}
+                          style={{
+                            padding: '4px 8px',
+                            fontSize: '11px',
+                            borderRadius: '5px',
+                            border: '1px solid #334155',
+                            background: '#1e293b',
+                            color: '#e2e8f0',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          📍 Map
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,35 +1,25 @@
-# 09. Settings & Quick Actions (Navbar: ⚙️ Settings & Sidebar Actions)
+# 09. Settings & Quick Actions (Sidebar: ⚙️ Settings & Actions)
 
 ## 📌 Role & Purpose
-Yeh section platform configuration, Role-Based Access Control (RBAC), security clearance, aur instantaneous quick interventions (Spawn Incident, What-If Analysis, Scenario Library) manage karta hai.
+**Settings** tab (`Dashboard.jsx`) aur Sidebar ke **Quick Actions** buttons (`Sidebar.jsx`) system telemetry status, user session clearance, aur fast simulation modals (Spawn Incident, What-If Analysis, Scenario Library) provide karte hain.
 
 ---
 
 ## ⚙️ How It Works (Technical Implementation)
 
-### 1. Role-Based Access Control (RBAC) & Security Clearances
-- **Source File**: `backend/app/core/security/jwt.py` & `backend/app/modules/auth/models.py`
-- Har user ka authenticated role hota hai jo endpoints aur UI actions ko guard karta hai:
-  - **ADMIN / COMMANDER**: Full clearance — AI decision approvals, tactical dispatches, scenario injection, system re-calibration.
-  - **DISPATCHER**: Can view and approve dispatches, modify hospital destinations.
-  - **RESPONDER**: Receives dispatched mission orders, updates on-scene status (`ARRIVED`, `MEDEVAC`, `COMPLETED`).
-  - **CITIZEN**: Restricted view — can view public evacuation routes, report emergencies, but cannot trigger fleet dispatches or view restricted ICU telemetry.
-- Protected by JWT Bearer tokens with automated background refresh queues.
+### 1. System Settings Tab (Read-Only Telemetry + Refresh/Auth)
+- `Dashboard.jsx` mein `SETTINGS` view current API URL (`http://127.0.0.1:8000`), WebSocket stream URL (`ws://localhost:8000/ws/v1/stream`), logged-in user (`name`, `role`, `email`), aur **`Refresh All Data`** / **`Sign In / Register`** buttons render karta hai.
+- **RBAC Roles (`AuthModal.jsx`, `backend/app/core/security/jwt.py`)**: 6 roles supported hain — `ADMIN` (bypasses `RequireRole` checks automatically), `COMMANDER`, `DISPATCHER`, `MEDIC`, `RESPONDER`, `CITIZEN`.
+- **Token Security (F-25)**: Short-lived JWT access tokens (`60m`) strictly browser memory (`authService.js`) mein store hote hain; refresh tokens (`7d`) `localStorage` mein persist hote hain with automatic rotation on `/api/v1/auth/refresh`.
 
-### 2. ⚡ Quick Action: Spawn Incident
-- Modal UI jahan se operational testing ke liye real-time disaster inject kiya ja sakta hai:
-  - Custom location pick (map click or latitude/longitude).
-  - Disaster type (Fire, Flood, Earthquake, Hazmat).
-  - Initial estimated affected population and severity.
-  - Instantly spawns across database, triggers WebSocket event, and wakes up AI agents.
+### 2. ⚡ Quick Action: Spawn Incident (`SpawnIncidentModal.jsx`)
+- Calls `POST /api/v1/simulation/spawn-incident` (`ADMIN|COMMANDER|DISPATCHER`).
+- Inputs: **Disaster Type** (`FIRE`, `FLOOD`, `EARTHQUAKE`, `GAS_LEAK`, `BUILDING_COLLAPSE`), **Severity**, **Radius (m)**, aur manual lat/lon (ya 5 quick Chandigarh preset locations). Backend DB mein `Incident` create karta hai aur `DigitalTwinEngine.force_add_disaster()` update karta hai.
 
-### 3. 🔬 Quick Action: What-If Counterfactual Analysis
-- **Source File**: `backend/app/modules/ai/service.py` (`simulate_what_if`)
-- Commanders ko hypothetical scenarios test karne deta hai bina real units move kiye:
-  - *"Agar hawa ki gati 10 km/h se badh kar 45 km/h ho jaye toh aag kitni door tak failegi?"*
-  - *"Agar Sector 17 ka main flyover block ho jaye toh emergency arrival time par kya asar padega?"*
-  - AI engine hypothetical state create karke comparative outcome metrics render karta hai.
+### 3. 🔬 Quick Action: What-If Analysis (`WhatIfModal.jsx`)
+- Calls `POST /api/v1/simulation/what-if/compare` (`WhatIfEngine` in `simulation/what_if.py`, `ADMIN|COMMANDER|DISPATCHER`).
+- Live Digital Twin state ko deep-copy karke two deterministic seeded timelines (`BASELINE` vs intervened policy: `AI_DYNAMIC_EVACUATION`, `SHELTER_CAPACITY_SURGE`, `RAPID_CONGESTION_CLEARING`, `MAXIMUM_RESCUE_PRIORITY`) compare karta hai sliders ke saath (evacuation speed multiplier, panic reduction factor, extra shelter capacity, horizon ticks) — bina live engine ko mutate kiye.
+*(Note: Backend par ek alag `POST /api/v1/ai/decisions/what-if` endpoint bhi hai road blockages / disabled hospitals / severe weather test karne ke liye, jo abhi UI modal se wired nahi hai.)*
 
-### 4. 📚 Quick Action: Scenario Library
-- Pre-saved scenario blueprints ka curated catalog.
-- Ek click par complex multi-disaster states load karne ke liye ready-to-use presets.
+### 4. 📚 Quick Action: Scenario Library (`ScenarioListModal.jsx`)
+- Calls `GET /api/v1/scenarios`, `POST .../clone`, `DELETE /scenarios/{id}`, aur `POST .../launch` taaki saved crisis scenarios ek click par launch kiye ja sakein.

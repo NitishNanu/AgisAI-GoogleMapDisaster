@@ -38,6 +38,9 @@ export default function TreeSHAPBarChart({
           {explanation.method || 'TreeSHAP'} ({explanation.output_space || 'log-odds margin'})
         </span>
       </div>
+      <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px' }}>
+        Why did the AI pick this severity? <strong style={{ color: '#f87171' }}>+</strong> bars increase danger score; <strong style={{ color: '#34d399' }}>−</strong> bars lower risk.
+      </div>
 
       {explanation.base_value !== undefined && (
         <div className="treeshap-meta">

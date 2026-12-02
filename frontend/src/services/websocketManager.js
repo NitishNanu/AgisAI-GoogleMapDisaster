@@ -60,7 +60,7 @@ class WebSocketManager {
                 this.send({ action: "subscribe", channel: "all" });
                 this.send({ action: "subscribe", channel: "incidents" });
                 this.send({ action: "subscribe", channel: "missions" });
-                this.send({ action: "simulation", channel: "simulation" });
+                this.send({ action: "subscribe", channel: "simulation" });
                 this.send({ action: "subscribe", channel: "predictions" });
             };
 

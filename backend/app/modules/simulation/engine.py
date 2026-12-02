@@ -420,6 +420,12 @@ class DigitalTwinEngine:
 
             delta_payload = {
                 "tick": self.tick_count,
+                "disasters_count": self.active_disasters_count,
+                "safe_citizens": state_counts[CitizenStatus.SAFE],
+                "endangered_citizens": state_counts[CitizenStatus.ENDANGERED],
+                "evacuating_citizens": state_counts[CitizenStatus.EVACUATING],
+                "injured_citizens": state_counts[CitizenStatus.INJURED],
+                "rescued_citizens": state_counts[CitizenStatus.RESCUED],
                 "weather": self.weather.model_dump(),
                 "traffic": self.traffic.model_dump(),
                 "citizens": changed_citizens,
@@ -431,6 +437,13 @@ class DigitalTwinEngine:
             )
         except Exception as ws_err:
             logger.warning("websocket_broadcast_failed", error=str(ws_err))
+
+        # 4. Invalidate short-lived predictive cache so forecasts reflect latest simulation state
+        try:
+            from app.modules.prediction.service import PredictionService  # noqa: PLC0415
+            PredictionService.invalidate_cache()
+        except Exception:
+            pass
 
         return state
 

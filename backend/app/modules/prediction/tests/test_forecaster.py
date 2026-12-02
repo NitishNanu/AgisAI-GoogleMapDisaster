@@ -175,4 +175,42 @@ class TestTimeHorizonForecaster:
         fc_360 = TimeHorizonForecaster.forecast_fire_spread([mock_fire], wind_direction_degrees=360.0)
         assert fc_360[0].spread_direction_degrees == 180.0
 
+    def test_forecast_casualties_dynamic_digital_twin_and_boat_alias(self) -> None:
+        """Live Digital Twin injuries/congestion and BOAT->RESCUE_BOAT mapping dynamically change forecasts."""
+        mock_inc = MagicMock()
+        mock_inc.disaster_type = "FLOOD"
+        mock_inc.severity = "HIGH"
+        mock_inc.estimated_casualties = 10
+        mock_inc.critical_patients = 2
+        mock_inc.estimated_affected_people = 40
+
+        baseline = TimeHorizonForecaster.forecast_casualties(
+            incidents=[mock_inc], weather_severity=1.0, active_teams_count=0
+        )
+        escalated = TimeHorizonForecaster.forecast_casualties(
+            incidents=[mock_inc],
+            weather_severity=1.5,
+            active_teams_count=0,
+            live_injured=8,
+            live_endangered=12,
+            traffic_congestion=2.5,
+        )
+        mitigated = TimeHorizonForecaster.forecast_casualties(
+            incidents=[mock_inc],
+            weather_severity=1.0,
+            active_teams_count=6,
+            live_rescued=10,
+        )
+
+        assert escalated.current_casualties > baseline.current_casualties
+        assert escalated.forecast[-1].expected_casualties > baseline.forecast[-1].expected_casualties
+        assert mitigated.forecast[-1].expected_casualties < baseline.forecast[-1].expected_casualties
+
+        mock_boat = MagicMock()
+        mock_boat.vehicle_type = "BOAT"
+        mock_boat.status = "AVAILABLE"
+        res_list = TimeHorizonForecaster.forecast_resources([mock_boat], [mock_inc])
+        boat_dto = next(r for r in res_list if r.resource_type == "RESCUE_BOAT")
+        assert boat_dto.current_available == 1
+
 
