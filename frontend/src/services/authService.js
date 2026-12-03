@@ -7,6 +7,8 @@
 import api from "./api";
 
 let _inMemoryAccessToken = null;
+let _refreshInFlight = null;
+let _refreshInFlightToken = null;
 
 export const authService = {
     /**
@@ -78,7 +80,7 @@ export const authService = {
     },
 
     /**
-     * Exchange refresh token for a new access token
+     * Exchange refresh token for a new access token (single-flight deduplicated for StrictMode/concurrency)
      * POST /api/v1/auth/refresh
      */
     async refreshToken(refreshToken) {
@@ -86,20 +88,35 @@ export const authService = {
         if (!tokenToUse) {
             throw new Error("No refresh token available");
         }
-        const response = await api.post("/auth/refresh", {
-            refresh_token: tokenToUse
-        });
-        const tokenData = response.data?.data;
-        if (tokenData?.access_token) {
-            _inMemoryAccessToken = tokenData.access_token;
-            localStorage.removeItem("aegis_access_token");
-            localStorage.removeItem("access_token");
-            if (tokenData.refresh_token) {
-                localStorage.setItem("aegis_refresh_token", tokenData.refresh_token);
-                localStorage.setItem("refresh_token", tokenData.refresh_token);
-            }
+
+        if (_refreshInFlight && _refreshInFlightToken === tokenToUse) {
+            return _refreshInFlight;
         }
-        return tokenData;
+
+        _refreshInFlightToken = tokenToUse;
+        _refreshInFlight = (async () => {
+            try {
+                const response = await api.post("/auth/refresh", {
+                    refresh_token: tokenToUse
+                });
+                const tokenData = response.data?.data;
+                if (tokenData?.access_token) {
+                    _inMemoryAccessToken = tokenData.access_token;
+                    localStorage.removeItem("aegis_access_token");
+                    localStorage.removeItem("access_token");
+                    if (tokenData.refresh_token) {
+                        localStorage.setItem("aegis_refresh_token", tokenData.refresh_token);
+                        localStorage.setItem("refresh_token", tokenData.refresh_token);
+                    }
+                }
+                return tokenData;
+            } finally {
+                _refreshInFlight = null;
+                _refreshInFlightToken = null;
+            }
+        })();
+
+        return _refreshInFlight;
     },
 
     /**
@@ -107,6 +124,8 @@ export const authService = {
      */
     logout() {
         _inMemoryAccessToken = null;
+        _refreshInFlight = null;
+        _refreshInFlightToken = null;
         localStorage.removeItem("aegis_access_token");
         localStorage.removeItem("access_token");
         localStorage.removeItem("aegis_refresh_token");

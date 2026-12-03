@@ -255,4 +255,33 @@ describe('Auth Interceptor & Token Lifecycle (F-25)', () => {
 
     expect(authService.getAccessToken()).toBe('hydrated-access-token');
   });
+
+  it('concurrent authService.refreshToken calls (e.g. React StrictMode) share a single /auth/refresh request', async () => {
+    let resolveCall;
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCall = resolve;
+        })
+    );
+
+    const p1 = authService.refreshToken('strict-mode-token');
+    const p2 = authService.refreshToken('strict-mode-token');
+
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    resolveCall({
+      data: {
+        data: {
+          access_token: 'deduped-access-token',
+          refresh_token: 'deduped-refresh-token',
+        },
+      },
+    });
+
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1.access_token).toBe('deduped-access-token');
+    expect(res2.access_token).toBe('deduped-access-token');
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
 });

@@ -383,6 +383,47 @@ class TestMissionStateMachine:
         with pytest.raises(ValidationException):
             AssignmentService.update_assignment_status(db, assignment.id, "EN_ROUTE")
 
+    def test_direct_medevac_transition_from_early_stages(self, db: Session):
+        for idx, start_status in enumerate(["ASSIGNED", "DISPATCHED", "EN_ROUTE"]):
+            disaster = Incident(
+                title=f"Direct Medevac Incident {idx}",
+                disaster_type="FIRE",
+                severity="CRITICAL",
+                status="ACTIVE",
+                latitude=30.65 + idx * 0.01,
+                longitude=76.81,
+                reported_by=999,
+            )
+            team = RescueTeam(
+                team_name=f"Direct Medevac Team {idx}",
+                vehicle_type=VehicleType.AMBULANCE.value,
+                members=4,
+                status="AVAILABLE",
+                latitude=30.74,
+                longitude=76.77,
+            )
+            db.add_all([disaster, team])
+            db.commit()
+
+            assignment = AssignmentService.create_assignment(
+                db=db,
+                incident_id=disaster.id,
+                team_id=team.id,
+                dispatched_by=999,
+            )
+            if start_status != "ASSIGNED":
+                AssignmentService.update_assignment_status(db, assignment.id, start_status)
+
+            AssignmentService.update_assignment_status(db, assignment.id, "MEDEVAC")
+            assert assignment.status == "MEDEVAC"
+            assert assignment.started_at is not None
+            assert team.status == "ON_SCENE"
+
+            AssignmentService.update_assignment_status(db, assignment.id, "COMPLETED")
+            assert assignment.status == "COMPLETED"
+            assert team.status == "AVAILABLE"
+            assert disaster.status == "RESOLVED"
+
     def test_cancellation_flow(self, db: Session):
         disaster = Incident(
             title="Cancelled Incident",

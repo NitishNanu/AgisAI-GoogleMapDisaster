@@ -46,10 +46,12 @@ export function MissionControl({
         switch (currentStatus) {
             case "ASSIGNED":
             case "DISPATCHED":
+            case "STAGED":
                 return "EN_ROUTE";
             case "EN_ROUTE":
                 return "ARRIVED";
             case "ARRIVED":
+            case "ON_SCENE":
                 return "OPERATIONAL";
             case "OPERATIONAL":
                 return "MEDEVAC";
@@ -64,10 +66,12 @@ export function MissionControl({
         switch (currentStatus) {
             case "ASSIGNED":
             case "DISPATCHED":
+            case "STAGED":
                 return "🚚 Mark En Route";
             case "EN_ROUTE":
                 return "🎯 Confirm On Scene";
             case "ARRIVED":
+            case "ON_SCENE":
                 return "⚙️ Begin Triage / Extrication";
             case "OPERATIONAL":
                 return "🏥 Initiate Medevac Transport";
@@ -104,6 +108,16 @@ export function MissionControl({
         } finally {
             setLoadingMedevac(false);
         }
+    };
+
+    const handleConfirmMedevac = async (toastMessage) => {
+        if (!activeMedevac) return;
+        if (onUpdateStatus) {
+            const ok = await onUpdateStatus(activeMedevac.assignment_id, "MEDEVAC");
+            if (ok === false) return;
+        }
+        setMedevacModalOpen(false);
+        showNotification(toastMessage);
     };
 
     const filteredMissions = missions.filter((m) => {
@@ -238,14 +252,16 @@ export function MissionControl({
                                         🧠 AI SITREP
                                     </button>
 
-                                    <button
-                                        className="action-btn medevac-btn"
-                                        onClick={() => handleOpenMedevac(mission.assignment_id)}
-                                    >
-                                        🏥 Medevac ER
-                                    </button>
+                                    {status !== "COMPLETED" && status !== "CANCELLED" && (
+                                        <button
+                                            className="action-btn medevac-btn"
+                                            onClick={() => handleOpenMedevac(mission.assignment_id)}
+                                        >
+                                            🏥 Medevac ER
+                                        </button>
+                                    )}
 
-                                    {onUpdateStatus && status !== "COMPLETED" && (
+                                    {onUpdateStatus && status !== "COMPLETED" && status !== "CANCELLED" && (
                                         <button
                                             className="action-btn progress-btn"
                                             onClick={() => onUpdateStatus(mission.assignment_id, getNextStatus(status))}
@@ -386,11 +402,9 @@ export function MissionControl({
                                     <div className="hosp-action">
                                         <button
                                             className="transfer-btn"
-                                            onClick={() => {
-                                                onUpdateStatus && onUpdateStatus(activeMedevac.assignment_id, "MEDEVAC");
-                                                setMedevacModalOpen(false);
-                                                showNotification(`In-transit to ${activeMedevac.selected_hospital.hospital_name}!`);
-                                            }}
+                                            onClick={() =>
+                                                handleConfirmMedevac(`In-transit to ${activeMedevac.selected_hospital.hospital_name}!`)
+                                            }
                                         >
                                             🚑 Route Medevac
                                         </button>
@@ -409,11 +423,9 @@ export function MissionControl({
                                                     </div>
                                                     <button
                                                         className="alt-transfer-btn"
-                                                        onClick={() => {
-                                                            onUpdateStatus && onUpdateStatus(activeMedevac.assignment_id, "MEDEVAC");
-                                                            setMedevacModalOpen(false);
-                                                            showNotification(`Diverted to ${hosp.hospital_name}!`);
-                                                        }}
+                                                        onClick={() =>
+                                                            handleConfirmMedevac(`Diverted to ${hosp.hospital_name}!`)
+                                                        }
                                                     >
                                                         Divert Here
                                                     </button>

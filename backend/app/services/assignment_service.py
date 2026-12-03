@@ -24,13 +24,14 @@ logger = structlog.get_logger("aegis_ai.assignment_service")
 
 # State machine: Valid mission transitions
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
-    "ASSIGNED": {"DISPATCHED", "EN_ROUTE", "CANCELLED"},
-    "DISPATCHED": {"EN_ROUTE", "ARRIVED", "CANCELLED"},
-    "EN_ROUTE": {"ARRIVED", "ON_SCENE", "CANCELLED"},
+    "ASSIGNED": {"DISPATCHED", "EN_ROUTE", "MEDEVAC", "CANCELLED"},
+    "DISPATCHED": {"EN_ROUTE", "ARRIVED", "MEDEVAC", "CANCELLED"},
+    "EN_ROUTE": {"ARRIVED", "ON_SCENE", "MEDEVAC", "CANCELLED"},
     "ARRIVED": {"ON_SCENE", "OPERATIONAL", "MEDEVAC", "COMPLETED", "CANCELLED"},
     "ON_SCENE": {"OPERATIONAL", "MEDEVAC", "COMPLETED", "CANCELLED"},
     "OPERATIONAL": {"MEDEVAC", "COMPLETED", "CANCELLED"},
     "MEDEVAC": {"COMPLETED", "CANCELLED"},
+    "STAGED": {"DISPATCHED", "EN_ROUTE", "ARRIVED", "OPERATIONAL", "MEDEVAC", "COMPLETED", "CANCELLED"},
     "COMPLETED": set(),
     "CANCELLED": set(),
 }
@@ -43,6 +44,7 @@ ACTIVE_MISSION_STATUSES = {
     "ON_SCENE",
     "OPERATIONAL",
     "MEDEVAC",
+    "STAGED",
 }
 
 
@@ -208,7 +210,7 @@ class AssignmentService:
             assignment.notes = notes
 
         # Update timestamps
-        if target_status == "EN_ROUTE" and assignment.started_at is None:
+        if target_status in ("EN_ROUTE", "ARRIVED", "ON_SCENE", "OPERATIONAL", "MEDEVAC") and assignment.started_at is None:
             assignment.started_at = now
         elif target_status in ("COMPLETED", "CANCELLED"):
             assignment.completed_at = now

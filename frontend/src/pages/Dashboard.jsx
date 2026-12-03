@@ -431,7 +431,7 @@ function Dashboard() {
 
     // ── UPDATE MISSION STATUS ──────────────────────────────────────────────
     async function handleUpdateMissionStatus(assignmentId, newStatus) {
-        if (!isAuthenticated) { setIsAuthModalOpen(true); return; }
+        if (!isAuthenticated) { setIsAuthModalOpen(true); return false; }
         try {
             await updateAssignmentStatus(assignmentId, newStatus, token);
             setRescueTeams(await getRescueTeams());
@@ -451,9 +451,11 @@ function Dashboard() {
                 setActiveRoute(null);
             }
             if (newStatus === "COMPLETED") alert("🎉 Mission completed! Response unit is now AVAILABLE.");
+            return true;
         } catch (err) {
             console.error("Status update failed:", err);
             alert(err?.response?.data?.message || err?.response?.data?.detail || "Failed to update mission status.");
+            return false;
         }
     }
 

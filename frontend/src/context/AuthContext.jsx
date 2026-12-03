@@ -15,38 +15,49 @@ export function AuthProvider({ children }) {
     const [isLoading, setIsLoading] = useState(true);
 
     // Hydrate user session on mount: exchange stored refresh token for in-memory access token (F-25)
-    const hydrateUser = useCallback(async () => {
+    const hydrateUser = useCallback(async (isCancelled = () => false) => {
         const storedRefreshToken = localStorage.getItem("aegis_refresh_token") || localStorage.getItem("refresh_token");
         if (storedRefreshToken) {
             try {
                 const tokenData = await authService.refreshToken(storedRefreshToken);
+                if (isCancelled()) return;
                 const accessToken = tokenData?.access_token;
                 if (accessToken) {
                     authService.setAccessToken(accessToken);
                     setToken(accessToken);
                     const profile = await authService.getMe();
+                    if (isCancelled()) return;
                     setUser(profile);
                     wsManager.connect(accessToken);
                 } else {
                     throw new Error("No access token returned from refresh");
                 }
             } catch (err) {
-                console.warn("[AuthContext] Session refresh failed, clearing session:", err);
+                if (isCancelled()) return;
+                // Only clear session if no newer valid access token was set concurrently
+                if (!authService.hasAccessToken()) {
+                    console.warn("[AuthContext] Session refresh failed, clearing session:", err);
+                    authService.logout();
+                    setUser(null);
+                    setToken(null);
+                    wsManager.disconnect();
+                }
+            }
+        } else {
+            if (!isCancelled() && !authService.hasAccessToken()) {
                 authService.logout();
                 setUser(null);
                 setToken(null);
-                wsManager.disconnect();
             }
-        } else {
-            authService.logout();
-            setUser(null);
-            setToken(null);
         }
-        setIsLoading(false);
+        if (!isCancelled()) {
+            setIsLoading(false);
+        }
     }, []);
 
     useEffect(() => {
-        hydrateUser();
+        let cancelled = false;
+        hydrateUser(() => cancelled);
 
         // Listen for session expiry from API interceptor
         const handleAuthExpired = () => {
@@ -58,6 +69,7 @@ export function AuthProvider({ children }) {
 
         window.addEventListener("aegis:auth_expired", handleAuthExpired);
         return () => {
+            cancelled = true;
             window.removeEventListener("aegis:auth_expired", handleAuthExpired);
         };
     }, [hydrateUser]);
