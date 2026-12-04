@@ -512,3 +512,112 @@ class TestPhase6And7Integration:
         assert user_incident_rate_key(req_a) == "user:101:inc:10"
         assert user_incident_rate_key(req_b) == "user:101:inc:11"
         assert user_incident_rate_key(req_c) == "user:202:inc:10"
+
+
+class TestStaleDecisionExpiration:
+    """Verify closed/resolved incidents never leave stale REVIEW_REQUIRED decisions."""
+
+    def test_list_decisions_hides_review_required_for_resolved_incident(self, db: Session):
+        from app.modules.ai.enums import DecisionStatus, DecisionType
+        from app.modules.ai.models import AIDecision
+        from app.modules.ai.repository import AIDecisionRepository
+
+        active_inc = _make_incident(db, title="Active Fire", status="ACTIVE")
+        resolved_inc = _make_incident(db, title="Old Flood", status="RESOLVED")
+
+        dec_active = AIDecision(
+            incident_id=active_inc.id,
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            action={"type": "DISPATCH_RESOURCE"},
+            status=DecisionStatus.REVIEW_REQUIRED.value,
+        )
+        dec_resolved = AIDecision(
+            incident_id=resolved_inc.id,
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            action={"type": "DISPATCH_RESOURCE"},
+            status=DecisionStatus.REVIEW_REQUIRED.value,
+        )
+        dec_orphan = AIDecision(
+            incident_id=None,
+            decision_type=DecisionType.PRIORITIZE_INCIDENT.value,
+            action={"type": "PRIORITIZE_INCIDENT"},
+            status=DecisionStatus.REVIEW_REQUIRED.value,
+        )
+        db.add_all([dec_active, dec_resolved, dec_orphan])
+        db.commit()
+
+        items, total = AIDecisionRepository.list_decisions(
+            db, status=DecisionStatus.REVIEW_REQUIRED.value
+        )
+        returned_ids = {item.id for item in items}
+        assert dec_active.id in returned_ids
+        assert dec_orphan.id in returned_ids
+        assert dec_resolved.id not in returned_ids
+        assert total == len(items)
+
+    def test_resolving_incident_expires_pending_decisions(self, db: Session):
+        from app.modules.ai.enums import DecisionStatus, DecisionType
+        from app.modules.ai.models import AIDecision
+        from app.modules.incident.enums import IncidentStatus
+        from app.modules.incident.schemas import IncidentUpdate
+        from app.modules.incident.service import IncidentService
+
+        inc = _make_incident(db, title="Bridge Collapse", status="ACTIVE")
+        dec = AIDecision(
+            incident_id=inc.id,
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            action={"type": "DISPATCH_RESOURCE"},
+            status=DecisionStatus.REVIEW_REQUIRED.value,
+        )
+        db.add(dec)
+        db.commit()
+
+        IncidentService.update_incident(
+            db,
+            inc.id,
+            IncidentUpdate(status=IncidentStatus.RESOLVED),
+            current_user_id=997,
+            current_user_role="COMMANDER",
+        )
+        db.refresh(dec)
+        assert dec.status == DecisionStatus.EXPIRED.value
+
+    def test_completing_last_mission_expires_pending_decisions(self, db: Session):
+        from app.modules.ai.enums import DecisionStatus, DecisionType
+        from app.modules.ai.models import AIDecision
+        from app.modules.resource.enums import TeamStatus
+        from app.services.assignment_service import AssignmentService
+
+        inc = _make_incident(db, title="Hospital Power Outage", status="RESPONDING")
+        team = RescueTeam(
+            team_name="Unit Alpha Test",
+            vehicle_type=VehicleType.AMBULANCE.value,
+            members=4,
+            status=TeamStatus.ON_SCENE.value,
+            latitude=30.74,
+            longitude=76.78,
+        )
+        db.add(team)
+        db.flush()
+
+        assignment = ResourceAssignment(
+            incident_id=inc.id,
+            team_id=team.id,
+            dispatched_by=997,
+            status="ARRIVED",
+        )
+        dec = AIDecision(
+            incident_id=inc.id,
+            decision_type=DecisionType.DISPATCH_RESOURCE.value,
+            action={"type": "DISPATCH_RESOURCE"},
+            status=DecisionStatus.REVIEW_REQUIRED.value,
+        )
+        db.add_all([assignment, dec])
+        db.commit()
+
+        AssignmentService.update_assignment_status(db, assignment.id, "COMPLETED")
+        db.refresh(inc)
+        db.refresh(dec)
+        assert inc.status == "RESOLVED"
+        assert dec.status == DecisionStatus.EXPIRED.value
+

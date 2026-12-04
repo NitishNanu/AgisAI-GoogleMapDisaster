@@ -178,6 +178,20 @@ class IncidentService:
         if updated is None:
             raise EntityNotFoundException("Incident", incident_id)
 
+        if str(getattr(updated, "status", "")).upper() in (
+            "RESOLVED",
+            "COMPLETED",
+            "CANCELLED",
+        ):
+            from app.modules.ai.repository import AIDecisionRepository
+
+            AIDecisionRepository.expire_pending_for_incident(
+                db,
+                incident_id,
+                reason=f"Incident transitioned to {updated.status}",
+                commit=True,
+            )
+
         logger.info(
             "incident_updated",
             incident_id=incident_id,

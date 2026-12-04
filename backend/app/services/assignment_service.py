@@ -248,6 +248,13 @@ class AssignmentService:
             if target_status == "COMPLETED":
                 if other_active == 0:
                     incident.status = "RESOLVED"
+                    from app.modules.ai.repository import AIDecisionRepository
+
+                    AIDecisionRepository.expire_pending_for_incident(
+                        db,
+                        incident.id,
+                        reason="Incident resolved upon mission completion",
+                    )
             elif target_status == "CANCELLED":
                 if other_active == 0:
                     incident.status = "ACTIVE"

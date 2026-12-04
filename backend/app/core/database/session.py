@@ -20,6 +20,12 @@ __all__ = ["Base", "SessionLocal", "create_all_tables", "engine", "get_db"]
 # ---------------------------------------------------------------------------
 # Engine — single instance per process
 # ---------------------------------------------------------------------------
+_connect_args: dict = {}
+if settings.DATABASE_URL.startswith("postgresql"):
+    _connect_args = {
+        "options": "-c lock_timeout=5000 -c idle_in_transaction_session_timeout=30000 -c statement_timeout=20000"
+    }
+
 engine = create_engine(
     settings.DATABASE_URL,
     # Pool configuration
@@ -28,6 +34,7 @@ engine = create_engine(
     pool_timeout=settings.DATABASE_POOL_TIMEOUT,
     pool_recycle=settings.DATABASE_POOL_RECYCLE,
     pool_pre_ping=settings.DATABASE_POOL_PRE_PING,
+    connect_args=_connect_args,
     # Echo SQL only in DEBUG mode — never in production
     echo=settings.DEBUG,
 )

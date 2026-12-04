@@ -457,6 +457,18 @@ class AIDecisionService:
             await AIDecisionEventPublisher.publish_decision_executed(
                 resp_dto.model_dump(mode="json")
             )
+            try:
+                from app.core.websocket.manager import ws_manager
+                from app.schemas.assignment import AssignmentResponse
+
+                asgn_payload = AssignmentResponse.model_validate(assignment).model_dump(mode="json")
+                await ws_manager.broadcast_to_channel(
+                    channel="missions",
+                    event_type="MISSION_CREATED",
+                    data=asgn_payload,
+                )
+            except Exception:
+                pass
             return resp_dto
 
         except Exception as e:

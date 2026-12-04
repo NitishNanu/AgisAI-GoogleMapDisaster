@@ -79,6 +79,11 @@ class AIDecisionRepository:
         limit: int = 50,
     ) -> tuple[Sequence[AIDecision], int]:
         """List decisions with optional filters and pagination."""
+        from sqlalchemy import or_
+
+        from app.modules.ai.enums import DecisionStatus
+        from app.modules.incident.models import Incident
+
         query = db.query(AIDecision)
         if status:
             query = query.filter(AIDecision.status == status.upper())
@@ -89,9 +94,48 @@ class AIDecisionRepository:
         if simulation_id:
             query = query.filter(AIDecision.simulation_id == simulation_id)
 
+        # Do not surface stale REVIEW_REQUIRED recommendations for already-closed incidents
+        closed_incident_statuses = ("RESOLVED", "COMPLETED", "CANCELLED")
+        if not status or status.upper() == DecisionStatus.REVIEW_REQUIRED.value:
+            query = query.outerjoin(Incident, AIDecision.incident_id == Incident.id).filter(
+                or_(
+                    AIDecision.status != DecisionStatus.REVIEW_REQUIRED.value,
+                    Incident.id.is_(None),
+                    ~Incident.status.in_(closed_incident_statuses),
+                )
+            )
+
         total = query.count()
         items = query.order_by(AIDecision.created_at.desc()).offset(skip).limit(limit).all()
         return items, total
+
+    @staticmethod
+    def expire_pending_for_incident(
+        db: Session,
+        incident_id: int,
+        reason: str = "Incident resolved or closed",
+        commit: bool = False,
+    ) -> int:
+        """Expire leftover REVIEW_REQUIRED decisions when an incident closes."""
+        from app.modules.ai.enums import DecisionStatus
+
+        pending = (
+            db.query(AIDecision)
+            .filter(
+                AIDecision.incident_id == incident_id,
+                AIDecision.status == DecisionStatus.REVIEW_REQUIRED.value,
+            )
+            .all()
+        )
+        for dec in pending:
+            dec.status = DecisionStatus.EXPIRED.value
+            if not dec.modification_notes:
+                dec.modification_notes = reason
+        if pending:
+            db.flush()
+            if commit:
+                db.commit()
+        return len(pending)
 
     @staticmethod
     def save_event(
