@@ -86,21 +86,64 @@ class PredictionService:
     caching, telemetry, and legacy ML algorithms.
     """
 
-    # In-memory cache buffer (5s TTL)
+    # In-memory cache buffer (5s TTL) + scoped per-incident cache
     _cached_dashboard: dict[str, Any] = {}
     _cache_timestamp: float = 0.0
+    _scoped_dashboard_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     @classmethod
-    def invalidate_cache(cls) -> None:
-        """Invalidate both in-memory and Redis predictive dashboard caches."""
-        cls._cached_dashboard = {}
-        cls._cache_timestamp = 0.0
+    def invalidate_cache(cls, incident_id: int | None = None) -> None:
+        """
+        Invalidate predictive dashboard cache.
+        When `incident_id` is provided, invalidates keys scoped to that incident
+        while preserving unrelated per-incident/simulation cache entries.
+        """
+        if incident_id is None:
+            cls._cached_dashboard = {}
+            cls._cache_timestamp = 0.0
+            cls._scoped_dashboard_cache.clear()
+        else:
+            inc_token = f":inc:{incident_id}"
+            for key in list(cls._scoped_dashboard_cache.keys()):
+                if inc_token in key or key.endswith(":all"):
+                    cls._scoped_dashboard_cache.pop(key, None)
+            cls._cached_dashboard = {}
+            cls._cache_timestamp = 0.0
+
         try:
             r = get_redis()
             if r:
-                r.delete("aegis:cache:predictive_dashboard")
+                if incident_id is None:
+                    r.delete("aegis:cache:predictive_dashboard")
+                else:
+                    r.delete(f"aegis:cache:predictive_dashboard:inc:{incident_id}")
+                    r.delete("aegis:cache:predictive_dashboard")
         except Exception:
             pass
+
+    @classmethod
+    def get_scoped_dashboard(
+        cls,
+        db: Session,
+        incident_id: int,
+        simulation_id: str | None = None,
+        use_cache: bool = True,
+    ) -> PredictiveDashboardResponse:
+        """Return predictive dashboard cached under a per-incident scoped key."""
+        cache_key = f"{simulation_id or 'live'}:inc:{incident_id}"
+        now_t = time.time()
+        if use_cache and cache_key in cls._scoped_dashboard_cache:
+            ts, payload = cls._scoped_dashboard_cache[cache_key]
+            if (now_t - ts) < 5.0:
+                return PredictiveDashboardResponse(**payload)
+
+        resp = cls.get_predictive_dashboard(
+            db=db,
+            simulation_id=simulation_id,
+            use_cache=False,
+        )
+        cls._scoped_dashboard_cache[cache_key] = (now_t, resp.model_dump(mode="json"))
+        return resp
 
     # --- Predictive Intelligence Dashboard ----------------------------------
 
@@ -131,11 +174,70 @@ class PredictionService:
         now_dt = datetime.now(timezone.utc)
 
         # 1. Gather live state from DB and Digital Twin
-        incidents = (
+        raw_incidents = (
             db.query(Incident)
             .filter(Incident.status.in_(["ACTIVE", "REPORTED", "INVESTIGATING", "RESPONDING"]))
             .all()
         )
+        from app.modules.incident.field_intelligence import (
+            SEVERITY_RANK,
+            FieldIntelligenceService,
+        )
+
+        snapshots_by_inc = FieldIntelligenceService.get_snapshots_map(
+            db, [i.id for i in raw_incidents if getattr(i, "id", None) is not None]
+        )
+
+        class _AdvisoryIncidentProxy:
+            """Non-persisted advisory view blending FieldIntelligence without mutating DB Incident."""
+
+            def __init__(self, base: Any, snap: Any | None) -> None:
+                self._base = base
+                self.id = base.id
+                self.title = getattr(base, "title", "")
+                self.disaster_type = getattr(base, "disaster_type", "OTHER")
+                self.status = getattr(base, "status", "ACTIVE")
+                self.latitude = getattr(base, "latitude", 0.0)
+                self.longitude = getattr(base, "longitude", 0.0)
+                self.priority = getattr(base, "priority", "MEDIUM")
+
+                base_sev = str(getattr(base, "severity", "MEDIUM") or "MEDIUM").upper()
+                base_cas = int(getattr(base, "estimated_casualties", 0) or 0)
+                base_crit = int(getattr(base, "critical_patients", 0) or 0)
+                base_ppl = int(getattr(base, "estimated_affected_people", 0) or 0)
+                base_rad = float(getattr(base, "affected_radius_meters", 500.0) or 500.0)
+
+                self.severity = base_sev
+                self.estimated_casualties = base_cas
+                self.critical_patients = base_crit
+                self.estimated_affected_people = base_ppl
+                self.affected_radius_meters = base_rad
+                self.field_snapshot = snap
+                self.field_delta_casualties = 0
+
+                if snap and (snap.confidence or 0.0) > 0:
+                    conf = float(snap.confidence)
+                    adv_cas = max(int(snap.advisory_casualties or 0), int(snap.advisory_trapped_count or 0))
+                    if adv_cas > base_cas:
+                        delta = int(math.ceil((adv_cas - base_cas) * conf))
+                        self.estimated_casualties = base_cas + delta
+                        self.field_delta_casualties = delta
+                        if snap.advisory_trapped_count:
+                            self.critical_patients = base_crit + max(1, int(round(delta * 0.4)))
+                    adv_ppl = int(snap.advisory_people_affected or 0)
+                    if adv_ppl > base_ppl:
+                        self.estimated_affected_people = base_ppl + int(math.ceil((adv_ppl - base_ppl) * conf))
+                    if snap.advisory_severity and conf >= 0.35:
+                        adv_rank = SEVERITY_RANK.get(snap.advisory_severity.upper(), 0)
+                        if adv_rank > SEVERITY_RANK.get(base_sev, 1):
+                            self.severity = snap.advisory_severity.upper()
+                    if snap.hazards:
+                        self.affected_radius_meters = round(base_rad * (1.0 + 0.15 * conf), 1)
+
+        incidents = [
+            _AdvisoryIncidentProxy(inc, snapshots_by_inc.get(getattr(inc, "id", None)))
+            for inc in raw_incidents
+        ]
         hospitals = db.query(Hospital).filter(Hospital.is_operational.is_(True)).all()
         resources = db.query(RescueTeam).all()
 
@@ -174,6 +276,14 @@ class PredictionService:
             if getattr(twin, "traffic", None):
                 traffic_congestion = float(getattr(twin.traffic, "road_congestion_factor", 1.0) or 1.0)
                 blocked_roads_count = int(getattr(twin.traffic, "blocked_roads_count", 0) or 0)
+
+        field_blocked_roads_count = sum(
+            len(getattr(s, "blocked_roads", None) or [])
+            for s in snapshots_by_inc.values()
+        )
+        if field_blocked_roads_count > 0:
+            blocked_roads_count += field_blocked_roads_count
+            traffic_congestion = min(2.5, traffic_congestion + 0.08 * field_blocked_roads_count)
 
             citizens = getattr(twin, "citizens", None) or []
             if citizens and sim_tick > 0:
@@ -318,6 +428,25 @@ class PredictionService:
 
             # Default active explanation is +30m or Now
             severity_explanation = horizon_explanations.get("30", horizon_explanations.get("0"))
+            total_field_delta_cas = sum(getattr(i, "field_delta_casualties", 0) for i in incidents)
+            active_snaps = [s for s in snapshots_by_inc.values() if (s.confidence or 0.0) > 0]
+            if severity_explanation and active_snaps:
+                avg_conf = round(sum(s.confidence for s in active_snaps) / len(active_snaps), 3)
+                field_attr = {
+                    "snapshots_used": len(active_snaps),
+                    "verified_updates": sum(s.verified_updates_count or 0 for s in active_snaps),
+                    "unverified_updates": sum(s.unverified_updates_count or 0 for s in active_snaps),
+                    "mean_confidence": avg_conf,
+                    "advisory_casualty_delta": total_field_delta_cas,
+                    "blocked_roads_reported": field_blocked_roads_count,
+                }
+                severity_explanation["field_report_contributions"] = field_attr
+                if severity_explanation.get("narrative_summary"):
+                    severity_explanation["narrative_summary"] += (
+                        f" Field reports ({field_attr['verified_updates']} verified, "
+                        f"{field_attr['unverified_updates']} advisory) adjusted inputs "
+                        f"with confidence {avg_conf}."
+                    )
 
             # B. Dynamic Per-Incident Explanations for all tracked epicenters
             inc_map = {getattr(i, "id", None): i for i in incidents if getattr(i, "id", None) is not None}
@@ -339,7 +468,22 @@ class PredictionService:
                     "disaster_type": dr.disaster_type,
                     "priority": 4.0 if dr.severity in ["CRITICAL", "SEVERE"] else 3.0,
                 }
-                dr.severity_explanation = xai.explain_prediction(inc_feat)
+                inc_exp = xai.explain_prediction(inc_feat)
+                field_snap = snapshots_by_inc.get(dr.incident_id)
+                if inc_exp and field_snap and (field_snap.confidence or 0.0) > 0:
+                    inc_exp["field_report_contributions"] = {
+                        "confidence": field_snap.confidence,
+                        "verified_updates": field_snap.verified_updates_count,
+                        "unverified_updates": field_snap.unverified_updates_count,
+                        "advisory_casualty_delta": getattr(inc_obj, "field_delta_casualties", 0),
+                        "hazards": field_snap.hazards or [],
+                        "blocked_roads": field_snap.blocked_roads or [],
+                    }
+                    if inc_exp.get("narrative_summary"):
+                        inc_exp["narrative_summary"] += (
+                            f" Advisory field intelligence (conf={field_snap.confidence}) contributed to input features."
+                        )
+                dr.severity_explanation = inc_exp
 
         except Exception as xai_err:
             _log.warning("shap_dashboard_explanation_failed", error=str(xai_err))
@@ -381,6 +525,8 @@ class PredictionService:
                 "live_injured_citizens": live_injured,
                 "live_endangered_citizens": live_endangered,
                 "live_rescued_citizens": live_rescued,
+                "field_intelligence_active_incidents": len([s for s in snapshots_by_inc.values() if (s.confidence or 0.0) > 0]),
+                "field_blocked_roads_count": field_blocked_roads_count,
                 "forecast_engine": forecast_method.upper(),
             },
         )
