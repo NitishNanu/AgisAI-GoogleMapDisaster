@@ -6,7 +6,12 @@ from app.modules.ai.models import (
 )
 from app.modules.auth.models import User
 from app.modules.hospital.models import Hospital
-from app.modules.incident.models import Incident
+from app.modules.incident.models import (
+    EscalationProposal,
+    FieldIntelligence,
+    Incident,
+    IncidentUpdateLog,
+)
 from app.modules.incident.models import Incident as Disaster
 from app.modules.prediction.models import PredictionRecord
 from app.modules.resource.models import (
@@ -22,6 +27,9 @@ __all__ = [
     "User",
     "Hospital",
     "Incident",
+    "IncidentUpdateLog",
+    "FieldIntelligence",
+    "EscalationProposal",
     "Disaster",
     "RescueTeam",
     "ResourceAssignment",

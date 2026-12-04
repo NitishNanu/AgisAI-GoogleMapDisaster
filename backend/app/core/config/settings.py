@@ -111,6 +111,19 @@ class AppSettings(BaseSettings):
     RATE_LIMIT_AUTH: str = "20/minute"
     RATE_LIMIT_AI: str = "20/minute"
 
+    # ----------------------------------------------------------------
+    # Live Field Intelligence & Escalation Proposals
+    # ----------------------------------------------------------------
+    FIELD_INTEL_UNVERIFIED_WEIGHT: float = Field(default=0.35, ge=0.0, le=1.0)
+    FIELD_INTEL_HALF_LIFE_MINUTES: float = Field(default=45.0, gt=1.0)
+    FIELD_INTEL_DEDUP_WINDOW_SECONDS: int = Field(default=120, ge=0)
+    ESCALATION_MIN_UPDATES: int = Field(default=2, ge=1)
+    ESCALATION_WINDOW_MINUTES: int = Field(default=15, ge=1)
+    ESCALATION_PEOPLE_PCT_INCREASE: float = Field(default=50.0, ge=1.0)
+    AGENT_REGEN_DEBOUNCE_SECONDS: int = Field(default=15, ge=0)
+    INCIDENT_UPDATE_RATE_LIMIT: str = "10/minute"
+    INCIDENT_UPDATE_MAX_MESSAGE_LENGTH: int = Field(default=1500, ge=100, le=5000)
+
     model_config = SettingsConfigDict(
         env_file=(".env", "backend/.env"),
         env_file_encoding="utf-8",

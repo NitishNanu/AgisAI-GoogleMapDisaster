@@ -12,7 +12,12 @@ from app.core.database.base import Base
 from app.core.database.session import SessionLocal, engine
 from app.modules.analytics.models import AnalyticsReport, SystemMetricSnapshot  # noqa: F401
 from app.modules.auth.models import User
-from app.modules.incident.models import Incident
+from app.modules.incident.models import (  # noqa: F401
+    EscalationProposal,
+    FieldIntelligence,
+    Incident,
+    IncidentUpdateLog,
+)
 
 logger = structlog.get_logger("aegis_ai.database")
 

@@ -1,4 +1,4 @@
-﻿"""
+"""
 AegisAI Incident Module â€” Pydantic v2 Schemas.
 
 Strictly typed request and response schemas for incident management.
@@ -6,6 +6,7 @@ All geographic coordinates are validated at the schema level.
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -111,3 +112,127 @@ class NearbyResourceResult(BaseModel):
     latitude: float
     longitude: float
     extra_fields: dict = Field(default_factory=dict)
+
+
+IncidentFeedbackType = Literal[
+    "SITUATION_UPDATE",
+    "ESCALATION",
+    "HELP_NEEDED",
+    "ROAD_BLOCKED",
+    "MEDICAL_NEEDED",
+    "ALL_CLEAR",
+]
+
+
+class IncidentFeedbackCreate(BaseModel):
+    """Live field update / citizen ground feedback submitted for an incident."""
+
+    message: str = Field(..., min_length=3, max_length=1500, description="Ground situation update")
+    update_type: IncidentFeedbackType = Field(
+        default="SITUATION_UPDATE",
+        description="Category of citizen/field update",
+    )
+    severity_report: SeverityLevel | None = Field(
+        default=None,
+        description="Optional observed severity on the ground",
+    )
+    people_affected_estimate: int | None = Field(
+        default=None,
+        ge=0,
+        description="Optional updated count of affected/trapped people",
+    )
+
+    @field_validator("message")
+    @classmethod
+    def message_not_blank(cls, v: str) -> str:
+        from app.core.config.settings import settings
+
+        stripped = v.strip()
+        if len(stripped) < 3:
+            raise ValueError("Update message must be at least 3 characters.")
+        if len(stripped) > settings.INCIDENT_UPDATE_MAX_MESSAGE_LENGTH:
+            raise ValueError(
+                f"Update message exceeds max length of {settings.INCIDENT_UPDATE_MAX_MESSAGE_LENGTH} characters."
+            )
+        return stripped
+
+
+class IncidentFeedbackResponse(BaseModel):
+    """Serialized ground update / citizen feedback item."""
+
+    id: int
+    incident_id: int
+    user_id: int
+    author_name: str
+    author_role: str
+    update_type: str
+    severity_report: str | None
+    message: str
+    people_affected_estimate: int | None
+    verification_status: str = "UNVERIFIED"
+    verified_by: int | None = None
+    verified_at: datetime | None = None
+    verification_notes: str | None = None
+    nlp_extraction: dict | None = None
+    extraction_confidence: float | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UpdateVerificationRequest(BaseModel):
+    """Commander verification or rejection of a ground report update."""
+
+    status: Literal["VERIFIED", "REJECTED"] = Field(..., description="Target verification status")
+    notes: str | None = Field(default=None, max_length=500, description="Optional verification notes")
+
+
+class FieldIntelligenceResponse(BaseModel):
+    """Derived per-incident FieldIntelligence snapshot."""
+
+    incident_id: int
+    total_updates_count: int = 0
+    verified_updates_count: int = 0
+    unverified_updates_count: int = 0
+    weighted_signal_score: float = 0.0
+    confidence: float = 0.0
+    escalation_recommended: bool = False
+    advisory_severity: str | None = None
+    advisory_people_affected: int | None = None
+    advisory_casualties: int | None = None
+    advisory_trapped_count: int = 0
+    hazards: list[str] = Field(default_factory=list)
+    blocked_roads: list[str] = Field(default_factory=list)
+    requested_vehicles: list[str] = Field(default_factory=list)
+    source_update_ids: list[int] = Field(default_factory=list)
+    last_update_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EscalationProposalResponse(BaseModel):
+    """Serialized Human-in-the-Loop EscalationProposal."""
+
+    id: int
+    incident_id: int
+    status: str
+    proposed_severity: str | None
+    proposed_estimated_affected_people: int | None
+    proposed_estimated_casualties: int | None
+    trigger_reason: str
+    supporting_update_ids: list[int] = Field(default_factory=list)
+    reviewed_by: int | None = None
+    reviewed_at: datetime | None = None
+    review_notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EscalationResolveRequest(BaseModel):
+    """Commander decision to approve or reject an escalation proposal."""
+
+    action: Literal["APPROVED", "REJECTED"] = Field(..., description="Approval decision")
+    notes: str | None = Field(default=None, max_length=500, description="Optional commander notes")

@@ -6,8 +6,12 @@ with full production-grade constraints, geospatial indexing, and proper
 foreign key relationships.
 """
 
+from datetime import datetime
+
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
+    DateTime,
     Float,
     ForeignKey,
     Index,
@@ -15,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.base import Base, TimestampMixin
@@ -135,3 +140,144 @@ class Incident(Base, TimestampMixin):
         foreign_keys=[reported_by],
         lazy="select",
     )
+
+
+class IncidentUpdateLog(Base, TimestampMixin):
+    """
+    Crowdsourced / field situation update & citizen feedback log for an incident.
+    Allows citizens and responders on the ground to submit repeated updates
+    as conditions evolve, with Human-in-the-Loop verification state.
+    """
+
+    __tablename__ = "incident_updates"
+
+    __table_args__ = (
+        CheckConstraint(
+            "verification_status IN ('UNVERIFIED','VERIFIED','REJECTED')",
+            name="ck_incident_updates_verification_status",
+        ),
+        Index("ix_incident_updates_incident_id", "incident_id"),
+        Index("ix_incident_updates_user_id", "user_id"),
+        Index("ix_incident_updates_verification_status", "verification_status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True, autoincrement=True)
+    incident_id: Mapped[int] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    author_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    author_role: Mapped[str] = mapped_column(String(30), nullable=False, default="CITIZEN")
+    update_type: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="SITUATION_UPDATE",
+        server_default="SITUATION_UPDATE",
+    )
+    severity_report: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    people_affected_estimate: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Human-in-the-loop verification metadata
+    verification_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="UNVERIFIED",
+        server_default="UNVERIFIED",
+    )
+    verified_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    # NLP extraction payload & confidence (Phase 2)
+    nlp_extraction: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    extraction_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class FieldIntelligence(Base, TimestampMixin):
+    """
+    Derived per-incident FieldIntelligence snapshot aggregated from incident_updates.
+    Keeps base Incident columns authoritative while giving AI engines advisory ground context.
+    """
+
+    __tablename__ = "field_intelligence"
+
+    __table_args__ = (
+        Index("ix_field_intelligence_incident_id", "incident_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True, autoincrement=True)
+    incident_id: Mapped[int] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    total_updates_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    verified_updates_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    unverified_updates_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    weighted_signal_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    escalation_recommended: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+    advisory_severity: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    advisory_people_affected: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    advisory_casualties: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    advisory_trapped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    hazards: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    blocked_roads: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    requested_vehicles: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    source_update_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    last_update_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EscalationProposal(Base, TimestampMixin):
+    """
+    Human-in-the-loop escalation proposal generated when field intelligence crosses thresholds.
+    Only COMMANDER/ADMIN approval applies proposed updates to Incident.
+    """
+
+    __tablename__ = "escalation_proposals"
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','REJECTED')",
+            name="ck_escalation_proposals_status",
+        ),
+        Index("ix_escalation_proposals_incident_id", "incident_id"),
+        Index("ix_escalation_proposals_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True, autoincrement=True)
+    incident_id: Mapped[int] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="PENDING",
+        server_default="PENDING",
+    )
+    proposed_severity: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    proposed_estimated_affected_people: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proposed_estimated_casualties: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    trigger_reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    supporting_update_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    reviewed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+IncidentUpdate = IncidentUpdateLog
