@@ -77,21 +77,53 @@ class StateAggregator:
             incidents_query = incidents_query.filter(Incident.id.in_(incident_ids))
         else:
             incidents_query = incidents_query.filter(Incident.status.in_(["ACTIVE", "RESPONDING"]))
+        from app.modules.incident.field_intelligence import FieldIntelligenceService
+
         db_incidents: Sequence[Incident] = incidents_query.all()
+        snapshots_by_inc = FieldIntelligenceService.get_snapshots_map(
+            db, [i.id for i in db_incidents]
+        )
 
         incident_dtos: list[IncidentStateDTO] = []
+        extra_blocked_roads: list[RoadStateDTO] = []
         for inc in db_incidents:
+            snap = snapshots_by_inc.get(inc.id)
             est_affected = inc.estimated_affected_people or 10
             est_casualties = (
-                max(1, int(est_affected * 0.15))
-                if inc.severity in ["HIGH", "CRITICAL"]
-                else max(0, int(est_affected * 0.05))
+                inc.estimated_casualties
+                if (inc.estimated_casualties or 0) > 0
+                else (
+                    max(1, int(est_affected * 0.15))
+                    if inc.severity in ["HIGH", "CRITICAL"]
+                    else max(0, int(est_affected * 0.05))
+                )
             )
             crit_patients = (
-                max(0, int(est_casualties * 0.4))
-                if inc.severity == "CRITICAL"
-                else max(0, int(est_casualties * 0.2))
+                inc.critical_patients
+                if (inc.critical_patients or 0) > 0
+                else (
+                    max(0, int(est_casualties * 0.4))
+                    if inc.severity == "CRITICAL"
+                    else max(0, int(est_casualties * 0.2))
+                )
             )
+
+            snap_roads = list(snap.blocked_roads or []) if snap else []
+            for r_idx, road_name in enumerate(snap_roads):
+                extra_blocked_roads.append(
+                    RoadStateDTO(
+                        road_id=900_000 + inc.id * 100 + r_idx,
+                        name=str(road_name),
+                        start_latitude=inc.latitude,
+                        start_longitude=inc.longitude,
+                        end_latitude=inc.latitude,
+                        end_longitude=inc.longitude,
+                        length_km=1.0,
+                        congestion_factor=2.5,
+                        is_blocked=True,
+                        blocked_reason=f"Field report for incident #{inc.id}: {road_name}",
+                    )
+                )
 
             incident_dtos.append(
                 IncidentStateDTO(
@@ -99,7 +131,7 @@ class StateAggregator:
                     title=inc.title,
                     disaster_type=inc.disaster_type.upper(),
                     severity=inc.severity.upper(),
-                    priority=inc.severity.upper(),
+                    priority=(getattr(inc, "priority", None) or inc.severity).upper(),
                     latitude=inc.latitude,
                     longitude=inc.longitude,
                     affected_radius_meters=inc.affected_radius_meters or 500.0,
@@ -108,6 +140,12 @@ class StateAggregator:
                     critical_patients=crit_patients,
                     status=inc.status.upper(),
                     created_at=inc.created_at,
+                    escalation_recommended=bool(snap.escalation_recommended) if snap else False,
+                    requested_vehicles=list(snap.requested_vehicles or []) if snap else [],
+                    blocked_roads=snap_roads,
+                    hazards=list(snap.hazards or []) if snap else [],
+                    field_confidence=float(snap.confidence or 0.0) if snap else 0.0,
+                    advisory_trapped_count=int(snap.advisory_trapped_count or 0) if snap else 0,
                 )
             )
 
@@ -216,6 +254,7 @@ class StateAggregator:
             )
             for r in dt_engine.roads
         ]
+        road_dtos.extend(extra_blocked_roads)
 
         state = DecisionState(
             incidents=incident_dtos,
@@ -281,6 +320,12 @@ class StateAggregator:
                         critical_patients=max(inc.critical_patients, int(injured * 0.5)),
                         status=inc.status,
                         created_at=inc.created_at,
+                        escalation_recommended=inc.escalation_recommended,
+                        requested_vehicles=inc.requested_vehicles,
+                        blocked_roads=inc.blocked_roads,
+                        hazards=inc.hazards,
+                        field_confidence=inc.field_confidence,
+                        advisory_trapped_count=inc.advisory_trapped_count,
                     )
                 )
             else:

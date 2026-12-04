@@ -41,6 +41,13 @@ class IncidentStateDTO(BaseModel):
     critical_patients: int = 0
     status: str = "ACTIVE"
     created_at: datetime | None = None
+    # Derived advisory signals from FieldIntelligence (optional, default-safe)
+    escalation_recommended: bool = False
+    requested_vehicles: list[str] = Field(default_factory=list)
+    blocked_roads: list[str] = Field(default_factory=list)
+    hazards: list[str] = Field(default_factory=list)
+    field_confidence: float = 0.0
+    advisory_trapped_count: int = 0
 
 
 class ResourceStateDTO(BaseModel):

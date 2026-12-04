@@ -9,11 +9,12 @@ Generates and evaluates candidate emergency response actions for incidents:
 """
 
 import asyncio
+
 import structlog
 
 from app.modules.ai.decision_engine.constraints import (
-    ConstraintEngine,
     DISASTER_PRIMARY_VEHICLES,
+    ConstraintEngine,
 )
 from app.modules.ai.decision_engine.scoring import ScoringEngine
 from app.modules.ai.schemas import (
@@ -91,6 +92,15 @@ class CandidateGenerator:
             eta_minutes = route_info.get("duration_minutes", 5.0)
             geometry = route_info.get("geometry")
 
+            # Penalize ground routes when field/twin telemetry reports blocked roads near the incident
+            blocked_near = list(getattr(incident, "blocked_roads", None) or [])
+            if not blocked_near and roads_list:
+                blocked_near = [r.name for r in roads_list if getattr(r, "is_blocked", False)]
+            if blocked_near and res.vehicle_type.upper() != "HELICOPTER":
+                detour_mult = 1.0 + 0.15 * min(4, len(blocked_near))
+                eta_minutes = round(float(eta_minutes) * detour_mult, 2)
+                distance_km = round(float(distance_km) * (1.0 + 0.08 * min(4, len(blocked_near))), 2)
+
             # 2. Hard constraint evaluation
             hosp_eval = (
                 best_hospital if res.vehicle_type.upper() in ["AMBULANCE", "HELICOPTER"] else None
@@ -110,6 +120,7 @@ class CandidateGenerator:
                 distance_km=distance_km,
                 hospital=hosp_eval,
                 weather=weather,
+                roads=roads_list,
             )
 
             rejection_reason = (

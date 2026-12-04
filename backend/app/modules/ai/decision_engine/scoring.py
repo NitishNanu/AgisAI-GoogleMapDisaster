@@ -16,6 +16,7 @@ from app.modules.ai.schemas import (
     HospitalStateDTO,
     IncidentStateDTO,
     ResourceStateDTO,
+    RoadStateDTO,
     ScoringBreakdownDTO,
     WeatherStateDTO,
 )
@@ -37,6 +38,7 @@ class ScoringEngine:
         distance_km: float,
         hospital: HospitalStateDTO | None = None,
         weather: WeatherStateDTO | None = None,
+        roads: list[RoadStateDTO] | None = None,
     ) -> tuple[float, ScoringBreakdownDTO, float]:
         """
         Calculates normalized total score, scoring breakdown, and confidence rating.
@@ -75,13 +77,20 @@ class ScoringEngine:
         else:
             hospital_score = 1.0
 
-        # 6. Normalize Risk Score (Adverse weather / severe hazards reduce risk score)
+        # 6. Normalize Risk Score (Adverse weather / severe hazards / blocked roads reduce risk score)
         weather_penalty = 0.0
         if weather:
             if weather.condition in ["STORM", "FLOOD"]:
                 weather_penalty += 0.25
             if weather.visibility_km < 3.0:
                 weather_penalty += 0.15
+
+        blocked_roads = list(getattr(incident, "blocked_roads", None) or [])
+        if not blocked_roads and roads:
+            blocked_roads = [r.name for r in roads if getattr(r, "is_blocked", False)]
+        if blocked_roads and resource.vehicle_type.upper() != "HELICOPTER":
+            weather_penalty += min(0.30, 0.08 * len(blocked_roads))
+
         risk_score = max(0.1, min(1.0, 1.0 - weather_penalty))
 
         # Weighted combination
@@ -102,6 +111,16 @@ class ScoringEngine:
             + (cfg.hospital_capacity_weight * hospital_score)
             + (cfg.risk_weight * risk_score)
         ) / max(0.001, total_weights)
+
+        # Advisory Field Intelligence policy term (deterministic, confidence-weighted)
+        field_conf = float(getattr(incident, "field_confidence", 0.0) or 0.0)
+        if field_conf > 0:
+            req_vehicles = [str(v).upper() for v in (getattr(incident, "requested_vehicles", None) or [])]
+            if resource.vehicle_type.upper() in req_vehicles:
+                total_score += 0.08 * field_conf
+            if getattr(incident, "escalation_recommended", False):
+                total_score += 0.04 * field_conf
+
         total_score = round(max(0.0, min(1.0, total_score)), 4)
 
         # Confidence Calculation: Mathematical certainty based on data freshness & margins

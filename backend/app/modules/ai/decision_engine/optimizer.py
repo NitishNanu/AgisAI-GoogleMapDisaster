@@ -173,10 +173,15 @@ class GlobalAssignmentOptimizer:
 
         for i_idx, inc in enumerate(incident_list):
             p_weight = PRIORITY_WEIGHTS.get(inc.severity.upper(), 1.0)
+            field_conf = float(getattr(inc, "field_confidence", 0.0) or 0.0)
+            if getattr(inc, "escalation_recommended", False) and field_conf > 0:
+                p_weight *= 1.0 + (0.25 * field_conf)
+            req_vehicles = {str(v).upper() for v in (getattr(inc, "requested_vehicles", None) or [])}
             for cand in candidates_by_incident.get(inc.incident_id, []):
                 if cand.constraints_passed and cand.resource_id in resource_index:
                     r_idx = resource_index[cand.resource_id]
-                    utility = cand.suitability * p_weight
+                    vehicle_bonus = 0.08 * field_conf if cand.vehicle_type.upper() in req_vehicles else 0.0
+                    utility = (cand.suitability + vehicle_bonus) * p_weight
                     cost_matrix[i_idx, r_idx] = 100.0 - utility
                     candidate_lookup[(inc.incident_id, cand.resource_id)] = cand
 
