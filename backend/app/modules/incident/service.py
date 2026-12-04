@@ -9,15 +9,29 @@ and delegates all persistence to IncidentRepository.
 """
 
 import math
+from datetime import datetime, timezone
 from typing import Any
 
 import structlog
 from sqlalchemy.orm import Session
 
-from app.core.common.exceptions import EntityNotFoundException, ForbiddenException
-from app.modules.incident.models import Incident
+from app.core.common.exceptions import (
+    EntityNotFoundException,
+    ForbiddenException,
+    ValidationException,
+)
+from app.modules.incident.models import (
+    EscalationProposal,
+    FieldIntelligence,
+    Incident,
+    IncidentUpdateLog,
+)
 from app.modules.incident.repository import IncidentRepository
-from app.modules.incident.schemas import IncidentCreate, IncidentUpdate
+from app.modules.incident.schemas import (
+    IncidentCreate,
+    IncidentFeedbackCreate,
+    IncidentUpdate,
+)
 
 logger = structlog.get_logger("aegis_ai.incident")
 
@@ -462,5 +476,208 @@ class IncidentService:
             "discovered_hospitals": discovered_hospitals[:5],
             "discovered_rescue_teams": discovered_teams[:5],
         }
+
+    @staticmethod
+    def list_incident_updates(db: Session, incident_id: int) -> list[IncidentUpdateLog]:
+        """Return all ground updates / citizen feedback for an incident (newest first)."""
+        IncidentService.get_incident(db, incident_id)
+        return (
+            db.query(IncidentUpdateLog)
+            .filter(IncidentUpdateLog.incident_id == incident_id)
+            .order_by(IncidentUpdateLog.created_at.desc(), IncidentUpdateLog.id.desc())
+            .all()
+        )
+
+    @staticmethod
+    def add_incident_update(
+        db: Session,
+        incident_id: int,
+        payload: IncidentFeedbackCreate,
+        user_id: int,
+        user_name: str,
+        user_role: str,
+    ) -> IncidentUpdateLog:
+        """
+        Persist a live ground update / citizen feedback entry for an incident.
+        Runs safe NLP extraction and conflict reconciliation without modifying
+        base Incident columns.
+        """
+        IncidentService.get_incident(db, incident_id)
+
+        nlp_payload: dict[str, Any] | None = None
+        extraction_confidence: float | None = None
+        try:
+            from app.modules.ai.nlp.extractor import emergency_entity_extractor
+
+            raw_ext = emergency_entity_extractor.extract_entities(payload.message)
+            sev_str = payload.severity_report.value if payload.severity_report else None
+            reconciled, conflicts = emergency_entity_extractor.reconcile_with_structured(
+                raw_ext,
+                update_type=payload.update_type,
+                severity_report=sev_str,
+                people_affected_estimate=payload.people_affected_estimate,
+            )
+            nlp_payload = reconciled
+            extraction_confidence = float(reconciled.get("extraction_confidence") or 0.0)
+            if conflicts:
+                logger.warning(
+                    "incident_feedback_nlp_conflict",
+                    incident_id=incident_id,
+                    user_id=user_id,
+                    conflicts=conflicts,
+                )
+        except Exception as nlp_err:
+            logger.warning("incident_feedback_nlp_failed", error=str(nlp_err))
+            nlp_payload = None
+            extraction_confidence = None
+
+        entry = IncidentUpdateLog(
+            incident_id=incident_id,
+            user_id=user_id,
+            author_name=user_name or "Citizen Reporter",
+            author_role=(user_role or "CITIZEN").upper(),
+            update_type=payload.update_type,
+            severity_report=payload.severity_report.value if payload.severity_report else None,
+            message=payload.message,
+            people_affected_estimate=payload.people_affected_estimate,
+            verification_status="UNVERIFIED",
+            nlp_extraction=nlp_payload,
+            extraction_confidence=extraction_confidence,
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        logger.info(
+            "incident_feedback_added",
+            incident_id=incident_id,
+            update_id=entry.id,
+            user_id=user_id,
+            role=entry.author_role,
+            update_type=entry.update_type,
+        )
+        return entry
+
+    @staticmethod
+    def verify_incident_update(
+        db: Session,
+        incident_id: int,
+        update_id: int,
+        target_status: str,
+        reviewer_id: int,
+        notes: str | None = None,
+    ) -> IncidentUpdateLog:
+        """Commander-only verification or rejection of a field update."""
+        IncidentService.get_incident(db, incident_id)
+        entry = (
+            db.query(IncidentUpdateLog)
+            .filter(
+                IncidentUpdateLog.id == update_id,
+                IncidentUpdateLog.incident_id == incident_id,
+            )
+            .first()
+        )
+        if entry is None:
+            raise EntityNotFoundException("IncidentUpdate", update_id)
+
+        normalized = target_status.upper().strip()
+        if normalized not in ("VERIFIED", "REJECTED"):
+            raise ValidationException(f"Invalid verification status: {target_status}")
+
+        entry.verification_status = normalized
+        entry.verified_by = reviewer_id
+        entry.verified_at = datetime.now(timezone.utc)
+        if notes is not None:
+            entry.verification_notes = notes
+        db.commit()
+        db.refresh(entry)
+        return entry
+
+    @staticmethod
+    def list_escalation_proposals(db: Session, incident_id: int) -> list[EscalationProposal]:
+        IncidentService.get_incident(db, incident_id)
+        return (
+            db.query(EscalationProposal)
+            .filter(EscalationProposal.incident_id == incident_id)
+            .order_by(EscalationProposal.created_at.desc(), EscalationProposal.id.desc())
+            .all()
+        )
+
+    @staticmethod
+    def resolve_escalation_proposal(
+        db: Session,
+        incident_id: int,
+        proposal_id: int,
+        action: str,
+        reviewer_id: int,
+        notes: str | None = None,
+    ) -> tuple[EscalationProposal, Incident]:
+        """Approve or reject an EscalationProposal. Only APPROVED updates base Incident."""
+        incident = IncidentService.get_incident(db, incident_id)
+        proposal = (
+            db.query(EscalationProposal)
+            .filter(
+                EscalationProposal.id == proposal_id,
+                EscalationProposal.incident_id == incident_id,
+            )
+            .first()
+        )
+        if proposal is None:
+            raise EntityNotFoundException("EscalationProposal", proposal_id)
+        if proposal.status != "PENDING":
+            raise ValidationException(f"Escalation proposal #{proposal_id} is already {proposal.status}.")
+
+        normalized = action.upper().strip()
+        if normalized not in ("APPROVED", "REJECTED"):
+            raise ValidationException(f"Invalid escalation resolution action: {action}")
+
+        proposal.status = normalized
+        proposal.reviewed_by = reviewer_id
+        proposal.reviewed_at = datetime.now(timezone.utc)
+        proposal.review_notes = notes
+
+        if normalized == "APPROVED":
+            if proposal.proposed_severity:
+                incident.severity = proposal.proposed_severity
+                incident.priority = proposal.proposed_severity
+            if proposal.proposed_estimated_affected_people is not None:
+                incident.estimated_affected_people = proposal.proposed_estimated_affected_people
+            if proposal.proposed_estimated_casualties is not None:
+                incident.estimated_casualties = max(
+                    incident.estimated_casualties or 0,
+                    proposal.proposed_estimated_casualties,
+                )
+
+        snap = (
+            db.query(FieldIntelligence)
+            .filter(FieldIntelligence.incident_id == incident_id)
+            .first()
+        )
+        if snap is not None:
+            snap.escalation_recommended = False
+
+        db.commit()
+        db.refresh(proposal)
+        db.refresh(incident)
+
+        try:
+            from app.modules.audit.service import AuditService
+
+            AuditService.log(
+                db=db,
+                action=f"ESCALATION_PROPOSAL_{normalized}",
+                entity_type="escalation_proposals",
+                entity_id=proposal_id,
+                user_id=reviewer_id,
+                details={
+                    "incident_id": incident_id,
+                    "proposed_severity": proposal.proposed_severity,
+                    "proposed_people": proposal.proposed_estimated_affected_people,
+                    "notes": notes,
+                },
+            )
+        except Exception:
+            pass
+
+        return proposal, incident
 
 
