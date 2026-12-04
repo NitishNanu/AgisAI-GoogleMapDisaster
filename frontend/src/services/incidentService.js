@@ -25,6 +25,66 @@ export const incidentService = {
     },
 
     /**
+     * List chronological ground updates & citizen feedback for an incident
+     * GET /api/v1/incidents/{id}/updates
+     */
+    async getIncidentUpdates(incidentId) {
+        const response = await api.get(`/incidents/${incidentId}/updates`);
+        return response.data?.data || [];
+    },
+
+    /**
+     * Post a live ground update / citizen feedback entry for an incident
+     * POST /api/v1/incidents/{id}/updates
+     */
+    async addIncidentUpdate(incidentId, payload) {
+        const response = await api.post(`/incidents/${incidentId}/updates`, payload);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Get derived FieldIntelligence snapshot for an incident
+     * GET /api/v1/incidents/{id}/intelligence
+     */
+    async getFieldIntelligence(incidentId) {
+        const response = await api.get(`/incidents/${incidentId}/intelligence`);
+        return response.data?.data || null;
+    },
+
+    /**
+     * Verify or reject an incident update (ADMIN / COMMANDER)
+     * POST /api/v1/incidents/{id}/updates/{updateId}/verify
+     */
+    async verifyIncidentUpdate(incidentId, updateId, status, notes = null) {
+        const response = await api.post(`/incidents/${incidentId}/updates/${updateId}/verify`, {
+            status,
+            notes,
+        });
+        return response.data?.data || null;
+    },
+
+    /**
+     * List escalation proposals for an incident (ADMIN / COMMANDER / DISPATCHER)
+     * GET /api/v1/incidents/{id}/escalations
+     */
+    async getEscalationProposals(incidentId) {
+        const response = await api.get(`/incidents/${incidentId}/escalations`);
+        return response.data?.data || [];
+    },
+
+    /**
+     * Approve or reject a pending escalation proposal (ADMIN / COMMANDER)
+     * POST /api/v1/incidents/{id}/escalations/{proposalId}/resolve
+     */
+    async resolveEscalationProposal(incidentId, proposalId, action, notes = null) {
+        const response = await api.post(`/incidents/${incidentId}/escalations/${proposalId}/resolve`, {
+            action,
+            notes,
+        });
+        return response.data?.data || null;
+    },
+
+    /**
      * Report a new incident
      * POST /api/v1/incidents
      */

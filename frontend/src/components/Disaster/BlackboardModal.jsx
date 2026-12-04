@@ -40,6 +40,14 @@ const AGENT_META = {
         bgColor: "rgba(124, 58, 237, 0.12)",
         borderColor: "rgba(124, 58, 237, 0.35)",
     },
+    FieldIntelligenceFeed: {
+        avatar: "📣",
+        title: "Field Intelligence Feed",
+        subtitle: "Live Citizen & Ground Reports",
+        color: "#0ea5e9",
+        bgColor: "rgba(14, 165, 233, 0.12)",
+        borderColor: "rgba(14, 165, 233, 0.35)",
+    },
 };
 
 export function BlackboardModal({ isOpen, onClose, incident, onReviewInDecisions }) {
@@ -282,6 +290,22 @@ export function BlackboardModal({ isOpen, onClose, incident, onReviewInDecisions
                                                     <span>Blocked Roads: <strong>{content.blocked_roads_detected}</strong></span>
                                                     <span>Ingress: <strong>{content.safe_ingress_corridor}</strong></span>
                                                     <span>Detour: <strong>{content.detour_required ? "YES" : "NO"}</strong></span>
+                                                </div>
+                                            )}
+
+                                            {msg.agent_name === "FieldIntelligenceFeed" && (
+                                                <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: "0.8rem", background: "rgba(0,0,0,0.2)", padding: "8px 12px", borderRadius: 6, color: "#e2e8f0" }}>
+                                                    <span>Event: <strong>{msg.message_type}</strong></span>
+                                                    {content.confidence != null && <span>Confidence: <strong>{Math.round(content.confidence * 100)}%</strong></span>}
+                                                    {content.advisory_severity && <span>Advisory Severity: <strong>{content.advisory_severity}</strong></span>}
+                                                    {content.proposed_severity && <span>Proposed Severity: <strong>{content.proposed_severity}</strong></span>}
+                                                    {Array.isArray(content.hazards) && content.hazards.length > 0 && (
+                                                        <span>Hazards: <strong>{content.hazards.join(", ")}</strong></span>
+                                                    )}
+                                                    {Array.isArray(content.blocked_roads) && content.blocked_roads.length > 0 && (
+                                                        <span>Blocked Roads: <strong>{content.blocked_roads.join(", ")}</strong></span>
+                                                    )}
+                                                    {content.trigger_reason && <span>Reason: <strong>{content.trigger_reason}</strong></span>}
                                                 </div>
                                             )}
 

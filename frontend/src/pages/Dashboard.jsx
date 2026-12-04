@@ -19,6 +19,8 @@ import ScenarioDesigner from "../components/Scenario/ScenarioDesigner";
 import ScenarioListModal from "../components/Scenario/ScenarioListModal";
 import IncidentActionPlanModal from "../components/Disaster/IncidentActionPlanModal";
 import BlackboardModal from "../components/Disaster/BlackboardModal";
+import ReportIncidentModal from "../components/Disaster/ReportIncidentModal";
+import IncidentFeedbackPanel from "../components/Disaster/IncidentFeedbackPanel";
 import PredictiveDashboard from "../components/Prediction/PredictiveDashboard";
 import AnalyticsDashboard from "../components/Analytics/AnalyticsDashboard";
 import ResourcesPanel from "../components/Resources/ResourcesPanel";
@@ -48,6 +50,7 @@ function Dashboard() {
 
     // ── MODAL STATES ──────────────────────────────────────────────────────
     const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+    const [isReportModalOpen, setIsReportModalOpen] = useState(false);
     const [isWhatIfOpen, setIsWhatIfOpen] = useState(false);
     const [isSpawnModalOpen, setIsSpawnModalOpen] = useState(false);
     const [isLibraryOpen, setIsLibraryOpen] = useState(false);
@@ -84,6 +87,16 @@ function Dashboard() {
     const [activeTab, setActiveTab] = useState("INCIDENTS");
     const [selectedDisaster, setSelectedDisaster] = useState(null);
     const [selectedMission, setSelectedMission] = useState(null);
+
+    const isCitizenUser = isAuthenticated && (user?.role || "").toUpperCase() === "CITIZEN";
+
+    const activeIncidentMission = selectedDisaster
+        ? (missions.find(
+            (m) => m.incident_id === selectedDisaster.id && m.status !== "COMPLETED" && m.status !== "CANCELLED"
+        ) || assignments.find(
+            (a) => a.incident_id === selectedDisaster.id && a.status !== "COMPLETED" && a.status !== "CANCELLED"
+        ))
+        : null;
 
     // ── SMART DISPATCH ────────────────────────────────────────────────────
     const [recommendedTeams, setRecommendedTeams] = useState([]);
@@ -209,6 +222,14 @@ function Dashboard() {
         return () => { ignore = true; };
     }, [loadDashboard]);
 
+    useEffect(() => {
+        if (isCitizenUser && !["INCIDENTS", "RESOURCES", "SETTINGS"].includes(activeTab)) {
+            setActiveTab("INCIDENTS");
+        } else if (activeTab === "MISSIONS") {
+            fetchMissionsData();
+        }
+    }, [isCitizenUser, activeTab, fetchMissionsData]);
+
     // ── WEBSOCKET SUBSCRIPTIONS ───────────────────────────────────────────
     useEffect(() => {
         wsManager.connect(token);
@@ -253,6 +274,21 @@ function Dashboard() {
         const unsubMissionCreated = wsManager.subscribe("MISSION_CREATED", () => {
             fetchMissionsData();
             getRescueTeams().then(setRescueTeams);
+            if (token) getAssignments(token).then(setAssignments).catch(() => {});
+            getDisasters().then((fresh) => {
+                const list = fresh || [];
+                setAllDisasters(list);
+                setDisasters(list.filter(
+                    (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
+                ));
+            }).catch(() => {});
+            refreshForecasts();
+        });
+
+        const unsubDecisionExecuted = wsManager.subscribe("AI_DECISION_EXECUTED", () => {
+            fetchMissionsData();
+            getRescueTeams().then(setRescueTeams);
+            if (token) getAssignments(token).then(setAssignments).catch(() => {});
             refreshForecasts();
         });
 
@@ -336,6 +372,7 @@ function Dashboard() {
             unsubIncidentCreated();
             unsubIncidentUpdated();
             unsubMissionCreated();
+            unsubDecisionExecuted();
             unsubMissionUpdated();
             unsubSimTick();
             unsubSimDelta();
@@ -515,6 +552,12 @@ function Dashboard() {
             if (err?.response?.status === 403) {
                 alert(`⚠️ Dispatch Authority Denied (403 Forbidden). Your role: ${user?.role || "CITIZEN"}.`);
                 setIsAuthModalOpen(true);
+            } else if (err?.response?.status === 409) {
+                await fetchMissionsData();
+                if (token) setAssignments(await getAssignments(token).catch(() => []));
+                setRescueTeams(await getRescueTeams().catch(() => []));
+                alert(err?.response?.data?.message || "This incident already has an active mission. Switching to Missions.");
+                setActiveTab("MISSIONS");
             } else {
                 alert(err?.response?.data?.message || err?.response?.data?.detail || "Dispatch failed.");
             }
@@ -545,6 +588,7 @@ function Dashboard() {
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
                 onOpenAuthModal={() => setIsAuthModalOpen(true)}
+                onOpenReportModal={() => (isAuthenticated ? setIsReportModalOpen(true) : setIsAuthModalOpen(true))}
                 onOpenLibrary={() => setIsLibraryOpen(true)}
                 onOpenWhatIf={() => setIsWhatIfOpen(true)}
                 onOpenSpawnModal={() => setIsSpawnModalOpen(true)}
@@ -655,12 +699,32 @@ function Dashboard() {
                         {/* ── INCIDENTS ── */}
                         {activeTab === "INCIDENTS" && (
                             <div className="right-panel-scroll">
-                                <div className="panel-header">
-                                    <span className="panel-icon">🚨</span>
-                                    <div>
-                                        <h2 className="panel-title">Active Incidents</h2>
-                                        <p className="panel-subtitle">{disasters.length} active disaster{disasters.length !== 1 ? "s" : ""} reported</p>
+                                <div className="panel-header" style={{ justifyContent: "space-between" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                        <span className="panel-icon">🚨</span>
+                                        <div>
+                                            <h2 className="panel-title">Active Incidents</h2>
+                                            <p className="panel-subtitle">{disasters.length} active disaster{disasters.length !== 1 ? "s" : ""} reported</p>
+                                        </div>
                                     </div>
+                                    <button
+                                        type="button"
+                                        data-testid="report-incident-btn"
+                                        onClick={() => (isAuthenticated ? setIsReportModalOpen(true) : setIsAuthModalOpen(true))}
+                                        style={{
+                                            padding: "7px 12px",
+                                            borderRadius: 8,
+                                            border: "none",
+                                            background: "linear-gradient(135deg, #dc2626, #ea580c)",
+                                            color: "#ffffff",
+                                            fontWeight: 600,
+                                            fontSize: 12,
+                                            cursor: "pointer",
+                                            whiteSpace: "nowrap",
+                                        }}
+                                    >
+                                        📢 Report Disaster
+                                    </button>
                                 </div>
 
                                 {disasters.length === 0 ? (
@@ -714,170 +778,210 @@ function Dashboard() {
                                             )}
                                         </div>
 
-                                        <button
-                                            className="action-btn ai-iap-btn"
-                                            style={{
-                                                width: "100%",
-                                                marginTop: 10,
-                                                marginBottom: 8,
-                                                padding: "10px 14px",
-                                                background: "linear-gradient(135deg, #4f46e5, #7c3aed)",
-                                                color: "white",
-                                                fontWeight: 600,
-                                                borderRadius: 8,
-                                                border: "none",
-                                                cursor: "pointer",
-                                                display: "flex",
-                                                alignItems: "center",
-                                                justifyContent: "center",
-                                                gap: 8,
-                                                boxShadow: "0 4px 12px rgba(99, 102, 241, 0.3)",
+                                        <IncidentFeedbackPanel
+                                            incidentId={selectedDisaster.id}
+                                            isAuthenticated={isAuthenticated}
+                                            canVerify={hasRole(["ADMIN", "COMMANDER"])}
+                                            canViewEscalations={hasRole(["ADMIN", "COMMANDER", "DISPATCHER"])}
+                                            onRequireAuth={() => setIsAuthModalOpen(true)}
+                                            onIncidentEscalated={async () => {
+                                                await loadDashboard();
                                             }}
-                                            onClick={() => handleOpenIAP(selectedDisaster.id)}
-                                        >
-                                            <span>🧠</span> AI Incident Action Plan (IAP) & Directives
-                                        </button>
+                                        />
 
-                                        <button
-                                            className="action-btn"
-                                            style={{
-                                                width: "100%",
-                                                marginBottom: 10,
-                                                padding: "8px 14px",
-                                                background: "rgba(16, 185, 129, 0.15)",
-                                                color: "#10b981",
-                                                border: "1px solid rgba(16, 185, 129, 0.35)",
-                                                fontWeight: 600,
-                                                borderRadius: 8,
-                                                cursor: "pointer",
-                                                display: "flex",
-                                                alignItems: "center",
-                                                justifyContent: "center",
-                                                gap: 8,
-                                                transition: "all 0.2s",
-                                            }}
-                                            onClick={() => handleResolveIncident(selectedDisaster.id)}
-                                        >
-                                            <span>✅</span> Mark Incident as Resolved
-                                        </button>
-
-                                        {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
-                                            <button
-                                                className="action-btn"
-                                                data-testid="open-blackboard-btn"
+                                        {isCitizenUser && (
+                                            <div
                                                 style={{
-                                                    width: "100%",
-                                                    marginBottom: 10,
-                                                    padding: "8px 14px",
-                                                    background: "rgba(124, 58, 237, 0.15)",
-                                                    color: "#c084fc",
-                                                    border: "1px solid rgba(124, 58, 237, 0.35)",
-                                                    fontWeight: 600,
+                                                    marginTop: 12,
+                                                    padding: "10px 12px",
                                                     borderRadius: 8,
-                                                    cursor: "pointer",
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    justifyContent: "center",
-                                                    gap: 8,
-                                                    transition: "all 0.2s",
-                                                }}
-                                                onClick={() => setIsBlackboardOpen(true)}
-                                            >
-                                                <span>🤖</span> Multi-Agent Blackboard (Rule-Based)
-                                            </button>
-                                        )}
-
-                                        {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
-                                            <button
-                                                className="action-btn"
-                                                data-testid="export-ics-report-btn"
-                                                style={{
-                                                    width: "100%",
-                                                    marginBottom: 10,
-                                                    padding: "8px 14px",
-                                                    background: "rgba(59, 130, 246, 0.15)",
-                                                    color: "#60a5fa",
-                                                    border: "1px solid rgba(59, 130, 246, 0.35)",
-                                                    fontWeight: 600,
-                                                    borderRadius: 8,
-                                                    cursor: "pointer",
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    justifyContent: "center",
-                                                    gap: 8,
-                                                    transition: "all 0.2s",
-                                                }}
-                                                onClick={async () => {
-                                                    try {
-                                                        await incidentService.downloadIncidentPdf(selectedDisaster.id);
-                                                    } catch (err) {
-                                                        console.error("[Dashboard] Export PDF failed:", err);
-                                                    }
+                                                    background: "rgba(59, 130, 246, 0.12)",
+                                                    border: "1px solid rgba(59, 130, 246, 0.3)",
+                                                    color: "#cbd5e1",
+                                                    fontSize: 12,
+                                                    lineHeight: 1.5,
                                                 }}
                                             >
-                                                <span>📄</span> Export Incident Report (PDF)
-                                            </button>
-                                        )}
-
-                                        <hr className="detail-divider" />
-
-                                        {routeLoading && (
-                                            <div className="route-loading">
-                                                <div className="spinner" />
-                                                Evaluating candidates & computing OSRM routes...
+                                                👤 <strong>Citizen Mode:</strong> Use <strong>Report Disaster</strong> or the live update box above to keep emergency teams informed of what is happening on site. Dispatch &amp; resolution are handled by command staff.
                                             </div>
                                         )}
 
-                                        {!routeLoading && recommendedTeams.length > 0 && (
-                                            <div className="team-ranking">
-                                                <h3>🚑 Smart Candidate Ranking</h3>
-                                                {recommendedTeams.map((team) => (
-                                                    <div
-                                                        key={team.team_id}
-                                                        className={`team-ranking-card ${team.rank === 1 ? "best-team" : ""}`}
-                                                    >
-                                                        <div className="team-rank">#{team.rank}</div>
-                                                        <div className="team-info">
-                                                            <strong>{team.team_name}</strong>
-                                                            <span>{team.vehicle_type}</span>
-                                                            <span>🚗 {team.distance_km} km • ⏱ {team.eta_minutes} min</span>
-                                                            <span>Status: {team.status}</span>
-                                                        </div>
-                                                        <div className="team-score">{team.score}</div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
+                                        {!isCitizenUser && (
+                                            <>
+                                                <button
+                                                    className="action-btn ai-iap-btn"
+                                                    style={{
+                                                        width: "100%",
+                                                        marginTop: 10,
+                                                        marginBottom: 8,
+                                                        padding: "10px 14px",
+                                                        background: "linear-gradient(135deg, #4f46e5, #7c3aed)",
+                                                        color: "white",
+                                                        fontWeight: 600,
+                                                        borderRadius: 8,
+                                                        border: "none",
+                                                        cursor: "pointer",
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        justifyContent: "center",
+                                                        gap: 8,
+                                                        boxShadow: "0 4px 12px rgba(99, 102, 241, 0.3)",
+                                                    }}
+                                                    onClick={() => handleOpenIAP(selectedDisaster.id)}
+                                                >
+                                                    <span>🧠</span> AI Incident Action Plan (IAP) & Directives
+                                                </button>
 
-                                        {!routeLoading && recommendedTeam && (
-                                            <div className="recommended-team">
-                                                <div className="recommended-title">🏆 Recommended Response Unit</div>
-                                                <h3>{recommendedTeam.team_name}</h3>
-                                                <p>{recommendedTeam.vehicle_type} • {recommendedTeam.members} members</p>
-                                                <div className="route-box">
-                                                    <div><strong>🚗 Road Distance</strong><span>{recommendedTeam.distance_km} km</span></div>
-                                                    <div><strong>⏱ ETA</strong><span>{recommendedTeam.eta_minutes} min</span></div>
-                                                </div>
-                                                <div className="response-score">
-                                                    Response Score: <strong>{recommendedTeam.score}/100</strong>
-                                                </div>
-                                                {recommendedTeam.status === "AVAILABLE" && (
+                                                <button
+                                                    className="action-btn"
+                                                    style={{
+                                                        width: "100%",
+                                                        marginBottom: 10,
+                                                        padding: "8px 14px",
+                                                        background: "rgba(16, 185, 129, 0.15)",
+                                                        color: "#10b981",
+                                                        border: "1px solid rgba(16, 185, 129, 0.35)",
+                                                        fontWeight: 600,
+                                                        borderRadius: 8,
+                                                        cursor: "pointer",
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        justifyContent: "center",
+                                                        gap: 8,
+                                                        transition: "all 0.2s",
+                                                    }}
+                                                    onClick={() => handleResolveIncident(selectedDisaster.id)}
+                                                >
+                                                    <span>✅</span> Mark Incident as Resolved
+                                                </button>
+
+                                                {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
                                                     <button
-                                                        className="dispatch-button"
-                                                        onClick={dispatchTeam}
-                                                        disabled={dispatchLoading}
+                                                        className="action-btn"
+                                                        data-testid="open-blackboard-btn"
+                                                        style={{
+                                                            width: "100%",
+                                                            marginBottom: 10,
+                                                            padding: "8px 14px",
+                                                            background: "rgba(124, 58, 237, 0.15)",
+                                                            color: "#c084fc",
+                                                            border: "1px solid rgba(124, 58, 237, 0.35)",
+                                                            fontWeight: 600,
+                                                            borderRadius: 8,
+                                                            cursor: "pointer",
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            justifyContent: "center",
+                                                            gap: 8,
+                                                            transition: "all 0.2s",
+                                                        }}
+                                                        onClick={() => setIsBlackboardOpen(true)}
                                                     >
-                                                        {dispatchLoading ? "Dispatching..." : "🚑 DISPATCH UNIT"}
+                                                        <span>🤖</span> Multi-Agent Blackboard (Rule-Based)
                                                     </button>
                                                 )}
-                                                {recommendedTeam.status === "DISPATCHED" && (
-                                                    <div className="dispatched-message">🚑 Unit Dispatched & En Route</div>
-                                                )}
-                                            </div>
-                                        )}
 
-                                        {!routeLoading && !recommendedTeam && recommendedTeams.length === 0 && (
-                                            <div className="no-team">No available rescue units within operational radius.</div>
+                                                {hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) && (
+                                                    <button
+                                                        className="action-btn"
+                                                        data-testid="export-ics-report-btn"
+                                                        style={{
+                                                            width: "100%",
+                                                            marginBottom: 10,
+                                                            padding: "8px 14px",
+                                                            background: "rgba(59, 130, 246, 0.15)",
+                                                            color: "#60a5fa",
+                                                            border: "1px solid rgba(59, 130, 246, 0.35)",
+                                                            fontWeight: 600,
+                                                            borderRadius: 8,
+                                                            cursor: "pointer",
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            justifyContent: "center",
+                                                            gap: 8,
+                                                            transition: "all 0.2s",
+                                                        }}
+                                                        onClick={async () => {
+                                                            try {
+                                                                await incidentService.downloadIncidentPdf(selectedDisaster.id);
+                                                            } catch (err) {
+                                                                console.error("[Dashboard] Export PDF failed:", err);
+                                                            }
+                                                        }}
+                                                    >
+                                                        <span>📄</span> Export Incident Report (PDF)
+                                                    </button>
+                                                )}
+
+                                                <hr className="detail-divider" />
+
+                                                {routeLoading && (
+                                                    <div className="route-loading">
+                                                        <div className="spinner" />
+                                                        Evaluating candidates & computing OSRM routes...
+                                                    </div>
+                                                )}
+
+                                                {!routeLoading && recommendedTeams.length > 0 && (
+                                                    <div className="team-ranking">
+                                                        <h3>🚑 Smart Candidate Ranking</h3>
+                                                        {recommendedTeams.map((team) => (
+                                                            <div
+                                                                key={team.team_id}
+                                                                className={`team-ranking-card ${team.rank === 1 ? "best-team" : ""}`}
+                                                            >
+                                                                <div className="team-rank">#{team.rank}</div>
+                                                                <div className="team-info">
+                                                                    <strong>{team.team_name}</strong>
+                                                                    <span>{team.vehicle_type}</span>
+                                                                    <span>🚗 {team.distance_km} km • ⏱ {team.eta_minutes} min</span>
+                                                                    <span>Status: {team.status}</span>
+                                                                </div>
+                                                                <div className="team-score">{team.score}</div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+
+                                                {!routeLoading && recommendedTeam && (
+                                                    <div className="recommended-team">
+                                                        <div className="recommended-title">🏆 Recommended Response Unit</div>
+                                                        <h3>{recommendedTeam.team_name}</h3>
+                                                        <p>{recommendedTeam.vehicle_type} • {recommendedTeam.members} members</p>
+                                                        <div className="route-box">
+                                                            <div><strong>🚗 Road Distance</strong><span>{recommendedTeam.distance_km} km</span></div>
+                                                            <div><strong>⏱ ETA</strong><span>{recommendedTeam.eta_minutes} min</span></div>
+                                                        </div>
+                                                        <div className="response-score">
+                                                            Response Score: <strong>{recommendedTeam.score}/100</strong>
+                                                        </div>
+                                                        {activeIncidentMission ? (
+                                                            <button
+                                                                className="dispatch-button"
+                                                                style={{ background: "#0ea5e9" }}
+                                                                onClick={() => setActiveTab("MISSIONS")}
+                                                            >
+                                                                📡 Active Mission Already Dispatched — View in Missions
+                                                            </button>
+                                                        ) : recommendedTeam.status === "AVAILABLE" && (
+                                                            <button
+                                                                className="dispatch-button"
+                                                                onClick={dispatchTeam}
+                                                                disabled={dispatchLoading}
+                                                            >
+                                                                {dispatchLoading ? "Dispatching..." : "🚑 DISPATCH UNIT"}
+                                                            </button>
+                                                        )}
+                                                        {recommendedTeam.status === "DISPATCHED" && (
+                                                            <div className="dispatched-message">🚑 Unit Dispatched & En Route</div>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {!routeLoading && !recommendedTeam && recommendedTeams.length === 0 && (
+                                                    <div className="no-team">No available rescue units within operational radius.</div>
+                                                )}
+                                            </>
                                         )}
                                     </div>
                                 )}
@@ -899,7 +1003,19 @@ function Dashboard() {
                         {/* ── AI DECISIONS ── */}
                         {activeTab === "DECISIONS" && (
                             <div className="right-panel-scroll">
-                                <DecisionReviewPanel />
+                                <DecisionReviewPanel
+                                    onExecuteDecision={async () => {
+                                        await fetchMissionsData();
+                                        setRescueTeams(await getRescueTeams().catch(() => []));
+                                        if (token) setAssignments(await getAssignments(token).catch(() => []));
+                                        const fresh = await getDisasters().catch(() => []);
+                                        const allList = fresh || [];
+                                        setAllDisasters(allList);
+                                        setDisasters(allList.filter(
+                                            (d) => d.status !== "RESOLVED" && d.status !== "COMPLETED" && d.status !== "CLOSED"
+                                        ));
+                                    }}
+                                />
                             </div>
                         )}
 
@@ -1034,6 +1150,14 @@ function Dashboard() {
 
             {/* ── MODALS ── */}
             <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
+            <ReportIncidentModal
+                isOpen={isReportModalOpen}
+                onClose={() => setIsReportModalOpen(false)}
+                onIncidentReported={async (created) => {
+                    await loadDashboard();
+                    if (created) selectDisaster(created);
+                }}
+            />
             <WhatIfModal isOpen={isWhatIfOpen} onClose={() => setIsWhatIfOpen(false)} />
             <ScenarioListModal
                 isOpen={isLibraryOpen}

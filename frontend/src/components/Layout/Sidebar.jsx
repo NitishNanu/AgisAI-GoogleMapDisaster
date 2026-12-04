@@ -92,15 +92,23 @@ export function Sidebar({
     activeTab,
     onTabChange,
     onOpenAuthModal,
+    onOpenReportModal,
     onOpenLibrary,
     onOpenWhatIf,
     onOpenSpawnModal,
     disastersCount = 0,
     missionsCount = 0,
 }) {
-    const { user, isAuthenticated, logout, role } = useAuth();
+    const { user, isAuthenticated, logout, role, hasRole } = useAuth();
     const [collapsed, setCollapsed] = useState(false);
     const [wsStatus, setWsStatus] = useState(wsManager.getStatus());
+
+    const effectiveRole = (role || user?.role || "GUEST").toUpperCase();
+    const isCitizenUser = isAuthenticated && effectiveRole === "CITIZEN";
+    const canUseSimTools = !isCitizenUser && (
+        !isAuthenticated ||
+        (hasRole ? hasRole(["ADMIN", "COMMANDER", "DISPATCHER"]) : ["ADMIN", "COMMANDER", "DISPATCHER"].includes(effectiveRole))
+    );
 
     useEffect(() => {
         const unsub = wsManager.onStatusChange(setWsStatus);
@@ -115,10 +123,20 @@ export function Sidebar({
         ERROR: { label: "ERROR", color: "#ef4444", pulse: false },
     }[wsStatus] || { label: "OFFLINE", color: "#ef4444", pulse: false };
 
-    // Inject live badge counts
-    const navWithBadges = NAV_ITEMS.map((item) => {
-        if (item.id === "INCIDENTS" && disastersCount > 0)
-            return { ...item, badge: disastersCount, badgeAlert: true };
+    // Inject live badge counts and scope Citizen navigation to reporting & public resources
+    const visibleNavItems = isCitizenUser
+        ? NAV_ITEMS.filter((item) => ["INCIDENTS", "RESOURCES", "SETTINGS"].includes(item.id))
+        : NAV_ITEMS;
+
+    const navWithBadges = visibleNavItems.map((item) => {
+        if (item.id === "INCIDENTS") {
+            return {
+                ...item,
+                desc: isCitizenUser ? "Report emergencies & send live updates" : item.desc,
+                badge: disastersCount > 0 ? disastersCount : item.badge,
+                badgeAlert: disastersCount > 0,
+            };
+        }
         if (item.id === "MISSIONS" && missionsCount > 0)
             return { ...item, badge: missionsCount, badgeAlert: false };
         return item;
@@ -195,15 +213,22 @@ export function Sidebar({
                 <>
                     <div className="sidebar-section-label" style={{ marginTop: 8 }}>QUICK ACTIONS</div>
                     <div className="sidebar-quick-actions">
-                        <button className="quick-action-btn" onClick={onOpenSpawnModal} title="Spawn Incident">
-                            <span>⚡</span> Spawn Incident
+                        <button className="quick-action-btn" onClick={onOpenReportModal} title="Report an Emergency / Disaster">
+                            <span>📢</span> Report Disaster
                         </button>
-                        <button className="quick-action-btn" onClick={onOpenWhatIf} title="What-If Scenario">
-                            <span>🔬</span> What-If Analysis
-                        </button>
-                        <button className="quick-action-btn" onClick={onOpenLibrary} title="Scenario Library">
-                            <span>📚</span> Scenario Library
-                        </button>
+                        {canUseSimTools && (
+                            <>
+                                <button className="quick-action-btn" onClick={onOpenSpawnModal} title="Spawn Incident">
+                                    <span>⚡</span> Spawn Incident
+                                </button>
+                                <button className="quick-action-btn" onClick={onOpenWhatIf} title="What-If Scenario">
+                                    <span>🔬</span> What-If Analysis
+                                </button>
+                                <button className="quick-action-btn" onClick={onOpenLibrary} title="Scenario Library">
+                                    <span>📚</span> Scenario Library
+                                </button>
+                            </>
+                        )}
                     </div>
                 </>
             )}
