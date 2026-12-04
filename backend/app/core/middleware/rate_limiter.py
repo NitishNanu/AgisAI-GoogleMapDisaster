@@ -51,3 +51,21 @@ limiter = Limiter(
     storage_uri=resolve_storage_uri(),
     strategy="fixed-window",
 )
+
+
+def user_incident_rate_key(request) -> str:
+    """Rate-limit key scoped per authenticated user + incident_id (with IP fallback)."""
+    incident_id = request.path_params.get("incident_id", "global")
+    auth_header = request.headers.get("authorization", "")
+    user_ident = get_remote_address(request)
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
+        try:
+            from app.core.security.jwt import decode_token
+
+            payload = decode_token(token)
+            if payload and payload.get("sub") is not None:
+                user_ident = f"user:{payload['sub']}"
+        except Exception:
+            pass
+    return f"{user_ident}:inc:{incident_id}"

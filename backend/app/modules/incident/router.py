@@ -13,21 +13,32 @@ Endpoints:
   GET    /api/v1/incidents/{id}/recommended-teams       â€” AI-ranked team recommendations
 """
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.cache.idempotency import idempotency_manager
 from app.core.common.response import ApiResponse
+from app.core.config.settings import settings
 from app.core.database.session import get_db
-from app.core.middleware.rate_limiter import limiter
+from app.core.middleware.rate_limiter import limiter, user_incident_rate_key
 from app.core.security.jwt import RequireRole, get_current_active_user
 from app.core.websocket.manager import ws_manager
 from app.modules.auth.models import User
+from app.modules.incident.field_intelligence import (
+    FieldIntelligenceService,
+    run_field_intelligence_pipeline,
+)
 from app.modules.incident.schemas import (
+    EscalationProposalResponse,
+    EscalationResolveRequest,
+    FieldIntelligenceResponse,
     IncidentCreate,
+    IncidentFeedbackCreate,
+    IncidentFeedbackResponse,
     IncidentResponse,
     IncidentSummary,
     IncidentUpdate,
+    UpdateVerificationRequest,
 )
 from app.modules.incident.service import IncidentService
 
@@ -371,6 +382,7 @@ def export_incident_pdf(
     Restricted to authorized emergency roles: ADMIN, COMMANDER, DISPATCHER.
     """
     from fastapi.responses import Response
+
     from app.core.common.exceptions import EntityNotFoundException
     from app.modules.audit.models import AuditLog
     from app.modules.audit.service import AuditService
@@ -422,6 +434,246 @@ def export_incident_pdf(
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Content-Length": str(len(pdf_bytes)),
         },
+    )
+
+
+@router.get(
+    "/{incident_id}/updates",
+    response_model=ApiResponse[list[IncidentFeedbackResponse]],
+    summary="List live ground updates & citizen feedback for an incident",
+)
+def list_incident_updates(
+    incident_id: int,
+    db: Session = Depends(get_db),
+) -> ApiResponse[list[IncidentFeedbackResponse]]:
+    """Return chronological (newest-first) field/citizen updates for an incident."""
+    entries = IncidentService.list_incident_updates(db, incident_id)
+    serialized = [IncidentFeedbackResponse.model_validate(e) for e in entries]
+    return ApiResponse.ok(
+        data=serialized,
+        message=f"Retrieved {len(serialized)} situation updates.",
+    )
+
+
+def _resolve_bg_session(request: Request):
+    """Resolve background DB session factory respecting pytest dependency overrides."""
+    override = request.app.dependency_overrides.get(get_db)
+    if override is not None:
+        def _factory():
+            res = override()
+            return next(res) if hasattr(res, "__next__") else res
+        return _factory, False
+    return None, True
+
+
+@router.post(
+    "/{incident_id}/updates",
+    response_model=ApiResponse[IncidentFeedbackResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Post a live ground update / citizen feedback on an incident",
+)
+@limiter.limit(settings.INCIDENT_UPDATE_RATE_LIMIT, key_func=user_incident_rate_key)
+async def post_incident_update(
+    request: Request,
+    incident_id: int,
+    payload: IncidentFeedbackCreate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> ApiResponse[IncidentFeedbackResponse]:
+    """
+    Allow any authenticated user (including CITIZEN) to post repeated ground
+    updates/feedback so command & responders know what is happening on site.
+    Schedules FieldIntelligence recomputation in the background.
+    """
+    entry = IncidentService.add_incident_update(
+        db=db,
+        incident_id=incident_id,
+        payload=payload,
+        user_id=current_user.id,
+        user_name=getattr(current_user, "name", "Citizen Reporter"),
+        user_role=getattr(current_user, "role", "CITIZEN"),
+    )
+    response_data = IncidentFeedbackResponse.model_validate(entry)
+
+    try:
+        await ws_manager.broadcast_to_channel(
+            channel="incidents",
+            event_type="INCIDENT_FEEDBACK",
+            data=response_data.model_dump(mode="json"),
+        )
+    except Exception:
+        pass
+
+    session_factory, close_sess = _resolve_bg_session(request)
+    background_tasks.add_task(
+        run_field_intelligence_pipeline,
+        incident_id,
+        session_factory,
+        False,
+        close_sess,
+    )
+
+    return ApiResponse.created(
+        data=response_data,
+        message="Situation update posted successfully.",
+    )
+
+
+@router.get(
+    "/{incident_id}/intelligence",
+    response_model=ApiResponse[FieldIntelligenceResponse],
+    summary="Get derived FieldIntelligence snapshot for an incident",
+)
+def get_incident_field_intelligence(
+    incident_id: int,
+    db: Session = Depends(get_db),
+) -> ApiResponse[FieldIntelligenceResponse]:
+    """Return the aggregated FieldIntelligence snapshot for an incident."""
+    IncidentService.get_incident(db, incident_id)
+    snap = FieldIntelligenceService.get_snapshot(db, incident_id)
+    if snap is None:
+        return ApiResponse.ok(
+            data=FieldIntelligenceResponse(incident_id=incident_id),
+            message="No field intelligence aggregated yet for this incident.",
+        )
+    return ApiResponse.ok(
+        data=FieldIntelligenceResponse.model_validate(snap),
+        message="Field intelligence snapshot retrieved.",
+    )
+
+
+@router.post(
+    "/{incident_id}/updates/{update_id}/verify",
+    response_model=ApiResponse[IncidentFeedbackResponse],
+    summary="Verify or reject a field update (ADMIN/COMMANDER only)",
+)
+async def verify_incident_update(
+    request: Request,
+    incident_id: int,
+    update_id: int,
+    payload: UpdateVerificationRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
+) -> ApiResponse[IncidentFeedbackResponse]:
+    """Commander-only Human-in-the-Loop verification of a citizen/field update."""
+    entry = IncidentService.verify_incident_update(
+        db=db,
+        incident_id=incident_id,
+        update_id=update_id,
+        target_status=payload.status,
+        reviewer_id=current_user.id,
+        notes=payload.notes,
+    )
+    session_factory, close_sess = _resolve_bg_session(request)
+    background_tasks.add_task(
+        run_field_intelligence_pipeline,
+        incident_id,
+        session_factory,
+        entry.verification_status == "VERIFIED",
+        close_sess,
+    )
+    return ApiResponse.ok(
+        data=IncidentFeedbackResponse.model_validate(entry),
+        message=f"Incident update #{update_id} marked as {entry.verification_status}.",
+    )
+
+
+@router.get(
+    "/{incident_id}/escalations",
+    response_model=ApiResponse[list[EscalationProposalResponse]],
+    summary="List escalation proposals for an incident",
+)
+def list_incident_escalations(
+    incident_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(RequireRole(["ADMIN", "COMMANDER", "DISPATCHER"])),
+) -> ApiResponse[list[EscalationProposalResponse]]:
+    """List pending and historical escalation proposals generated from field updates."""
+    proposals = IncidentService.list_escalation_proposals(db, incident_id)
+    return ApiResponse.ok(
+        data=[EscalationProposalResponse.model_validate(p) for p in proposals],
+        message=f"Retrieved {len(proposals)} escalation proposals.",
+    )
+
+
+@router.post(
+    "/{incident_id}/escalations/{proposal_id}/resolve",
+    response_model=ApiResponse[EscalationProposalResponse],
+    summary="Approve or reject an escalation proposal (ADMIN/COMMANDER only)",
+)
+async def resolve_incident_escalation(
+    request: Request,
+    incident_id: int,
+    proposal_id: int,
+    payload: EscalationResolveRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RequireRole(["ADMIN", "COMMANDER"])),
+) -> ApiResponse[EscalationProposalResponse]:
+    """
+    Approve or reject a pending EscalationProposal.
+    Only APPROVED proposals update official Incident fields and trigger AI recalculation.
+    """
+    proposal, incident = IncidentService.resolve_escalation_proposal(
+        db=db,
+        incident_id=incident_id,
+        proposal_id=proposal_id,
+        action=payload.action,
+        reviewer_id=current_user.id,
+        notes=payload.notes,
+    )
+    prop_dto = EscalationProposalResponse.model_validate(proposal)
+
+    if proposal.status == "APPROVED":
+        from app.modules.prediction.service import PredictionService
+
+        PredictionService.invalidate_cache(incident_id)
+        try:
+            await ws_manager.broadcast_to_channel(
+                channel="incidents",
+                event_type="INCIDENT_UPDATED",
+                data={
+                    "id": incident.id,
+                    "title": incident.title,
+                    "severity": incident.severity,
+                    "status": incident.status,
+                    "estimated_affected_people": incident.estimated_affected_people,
+                },
+            )
+        except Exception:
+            pass
+
+        session_factory, close_sess = _resolve_bg_session(request)
+        from app.modules.ai.agents.incident_agent import schedule_debounced_agent_regeneration
+
+        background_tasks.add_task(
+            schedule_debounced_agent_regeneration,
+            incident_id,
+            session_factory or None,
+            True,
+            close_sess,
+        )
+
+    try:
+        await ws_manager.broadcast_to_channel(
+            channel="incidents",
+            event_type="ESCALATION_RESOLVED",
+            data=prop_dto.model_dump(mode="json"),
+        )
+        if proposal.status == "APPROVED":
+            await ws_manager.broadcast_to_channel(
+                channel="predictions",
+                event_type="AI_RECALCULATED",
+                data={"incident_id": incident_id, "reason": "escalation_approved"},
+            )
+    except Exception:
+        pass
+
+    return ApiResponse.ok(
+        data=prop_dto,
+        message=f"Escalation proposal #{proposal_id} {proposal.status.lower()}.",
     )
 
 
