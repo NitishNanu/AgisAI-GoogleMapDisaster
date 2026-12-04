@@ -63,6 +63,8 @@ class IncidentActionPlan(BaseModel):
     cascade_risks: list[SecondaryCascadeRisk]
     hazard_envelopes: list[HazardZoneEnvelope]
     reasoning_steps: list[str] = Field(default_factory=list)
+    cited_field_updates: list[int] = Field(default_factory=list)
+    field_intelligence_summary: dict[str, Any] | None = None
     generated_at: str
 
 
@@ -130,6 +132,8 @@ class MissionSITREP(BaseModel):
     backup_recommended: bool
     recommended_backup_type: str | None = None
     reasoning_steps: list[str] = Field(default_factory=list)
+    cited_field_updates: list[int] = Field(default_factory=list)
+    field_intelligence_summary: dict[str, Any] | None = None
     generated_at: str
 
 

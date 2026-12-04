@@ -66,10 +66,11 @@ class MissionOperationsAgent(BaseAgent):
 
         now = datetime.now(timezone.utc)
         elapsed_mins = 0.0
-        if assignment.started_at:
-            elapsed_mins = (now - assignment.started_at).total_seconds() / 60.0
-        elif assignment.created_at:
-            elapsed_mins = (now - assignment.created_at).total_seconds() / 60.0
+        ref_dt = assignment.started_at or assignment.created_at
+        if ref_dt is not None:
+            if ref_dt.tzinfo is None:
+                ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+            elapsed_mins = max(0.0, (now - ref_dt).total_seconds() / 60.0)
 
         est_eta = assignment.estimated_arrival_minutes or 8.0
 
@@ -219,10 +220,11 @@ class MissionOperationsAgent(BaseAgent):
 
         now = datetime.now(timezone.utc)
         elapsed_mins = 0.0
-        if assignment.started_at:
-            elapsed_mins = (now - assignment.started_at).total_seconds() / 60.0
-        elif assignment.created_at:
-            elapsed_mins = (now - assignment.created_at).total_seconds() / 60.0
+        ref_dt = assignment.started_at or assignment.created_at
+        if ref_dt is not None:
+            if ref_dt.tzinfo is None:
+                ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+            elapsed_mins = max(0.0, (now - ref_dt).total_seconds() / 60.0)
 
         est_eta = assignment.estimated_arrival_minutes or 6.0
         remaining_eta = max(0.0, est_eta - elapsed_mins) if assignment.status in ("ASSIGNED", "DISPATCHED", "EN_ROUTE") else 0.0
@@ -261,17 +263,36 @@ class MissionOperationsAgent(BaseAgent):
             "Establish secondary egress corridor for incoming reinforcement units.",
         ]
 
+        # Field Intelligence Context + Prompt-Injection-Isolated SITREP Synthesis
+        from app.modules.ai.agents.prompt_safety import (
+            FIELD_REPORTS_SYSTEM_INSTRUCTION,
+            build_field_reports_block,
+            sanitize_field_text,
+        )
+
+        field_block, cited_ids, snap_summary = build_field_reports_block(db, incident.id, limit=5)
+        if cited_ids:
+            citations_str = ", ".join(f"[Update #{uid}]" for uid in cited_ids)
+            reasoning_steps.append(f"Reviewed ground updates {citations_str} for SITREP directives.")
+            if snap_summary and snap_summary.get("blocked_roads"):
+                tactical_next_steps.append(
+                    f"Reroute around field-reported obstructions ({', '.join(snap_summary['blocked_roads'])}) [cited: {citations_str}]."
+                )
+
         # LLM Synthesis for SITREP Narrative
         system_prompt = (
             "You are AegisAI's Mission Operations Agent. Generate tactical situation recommendations "
-            "based on the provided mission telemetry."
+            "based on the provided mission telemetry.\n"
+            f"{FIELD_REPORTS_SYSTEM_INSTRUCTION}"
         )
+        safe_title = sanitize_field_text(incident.title, max_length=200)
         user_prompt = (
-            f"Mission #{assignment.id}: Team '{team.team_name}' ({team.vehicle_type}) assigned to '{incident.title}'.\n"
+            f"Mission #{assignment.id}: Team '{team.team_name}' ({team.vehicle_type}) assigned to '{safe_title}'.\n"
             f"Status: {assignment.status}, Elapsed: {elapsed_mins:.1f}m, Remaining ETA: {remaining_eta:.1f}m.\n"
             f"Casualties: {casualties_count} (Critical: {critical_count}).\n"
             f"Anomalies: {[a.description for a in anomalies]}.\n"
-            "Provide JSON with 'tactical_next_steps' (list of 3 strings)."
+            + (f"\n{field_block}\n" if field_block else "")
+            + "Provide JSON with 'tactical_next_steps' (list of 3 strings)."
         )
         llm_res = await self.call_llm(system_prompt, user_prompt)
         if llm_res and "tactical_next_steps" in llm_res and isinstance(llm_res["tactical_next_steps"], list):
@@ -296,6 +317,8 @@ class MissionOperationsAgent(BaseAgent):
             backup_recommended=backup_needed,
             recommended_backup_type=backup_type if backup_needed else None,
             reasoning_steps=reasoning_steps,
+            cited_field_updates=cited_ids,
+            field_intelligence_summary=snap_summary,
             generated_at=datetime.now(timezone.utc).isoformat(),
         )
 

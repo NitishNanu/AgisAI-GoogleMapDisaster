@@ -11,6 +11,7 @@ Capabilities:
 
 import math
 from datetime import datetime, timezone
+from typing import Any
 
 import structlog
 from sqlalchemy.orm import Session
@@ -287,19 +288,33 @@ class IncidentIntelligenceAgent(BaseAgent):
         # Containment percentage estimation
         containment_pct = 25.0 if incident.status == "ACTIVE" else (75.0 if incident.status == "CONTAINED" else 10.0)
 
-        # 5. LLM Synthesis (if available)
+        # 5. Field Intelligence Context + Prompt-Injection-Isolated Synthesis
+        from app.modules.ai.agents.prompt_safety import (
+            FIELD_REPORTS_SYSTEM_INSTRUCTION,
+            build_field_reports_block,
+            sanitize_field_text,
+        )
+
+        field_block, cited_ids, snap_summary = build_field_reports_block(db, incident.id, limit=5)
+        if cited_ids:
+            citations_str = ", ".join(f"[Update #{uid}]" for uid in cited_ids)
+            reasoning_steps.append(f"Incorporated ground reports {citations_str} into IAP context.")
+
         system_prompt = (
             "You are AegisAI's Incident Commander Agent. Given the incident facts and tactical analysis, "
-            "generate a concise military-grade executive commander summary."
+            "generate a concise military-grade executive commander summary.\n"
+            f"{FIELD_REPORTS_SYSTEM_INSTRUCTION}"
         )
+        safe_title = sanitize_field_text(incident.title, max_length=200)
         user_prompt = (
-            f"Incident: {incident.title} ({incident.disaster_type}, Severity: {incident.severity})\n"
+            f"Incident: {safe_title} ({incident.disaster_type}, Severity: {incident.severity})\n"
             f"Location: ({incident.latitude}, {incident.longitude})\n"
             f"Casualties: {incident.estimated_casualties}, Critical: {incident.critical_patients}\n"
             f"Staging Area: {staging_area['name']}\n"
             f"Resources Required: {required_resources}\n"
             f"Cascade Risks: {[r.hazard_type for r in cascade_risks]}\n"
-            "Return JSON with key: 'commander_summary'."
+            + (f"\n{field_block}\n" if field_block else "")
+            + "Return JSON with key: 'commander_summary'."
         )
 
         llm_res = await self.call_llm(system_prompt, user_prompt)
@@ -308,11 +323,18 @@ class IncidentIntelligenceAgent(BaseAgent):
             commander_summary = llm_res["commander_summary"]
             reasoning_steps.append("Enhanced commander briefing with Ollama LLM reasoning.")
         else:
+            extra_field = ""
+            if cited_ids:
+                cite_tags = ", ".join(f"[Update #{uid}]" for uid in cited_ids[:3])
+                blocked_info = ""
+                if snap_summary and snap_summary.get("blocked_roads"):
+                    blocked_info = f" Avoid reported blocked corridors: {', '.join(snap_summary['blocked_roads'])}."
+                extra_field = f" Ground intelligence cited ({cite_tags}).{blocked_info}"
             commander_summary = (
-                f"INCIDENT COMMAND DIRECTIVE: Immediate mobilization initiated for {incident.title}. "
+                f"INCIDENT COMMAND DIRECTIVE: Immediate mobilization initiated for {safe_title}. "
                 f"Establish hot-zone perimeter at {envelopes[0].radius_meters}m. Direct all responding units "
                 f"to report to {staging_area['name']}. Prioritize rapid extrication and stabilization of "
-                f"{incident.critical_patients or incident.estimated_casualties or 2} critical patients."
+                f"{incident.critical_patients or incident.estimated_casualties or 2} critical patients.{extra_field}"
             )
             reasoning_steps.append("Generated deterministic military-grade commander directive.")
 
@@ -333,5 +355,66 @@ class IncidentIntelligenceAgent(BaseAgent):
             cascade_risks=cascade_risks,
             hazard_envelopes=envelopes,
             reasoning_steps=reasoning_steps,
+            cited_field_updates=cited_ids,
+            field_intelligence_summary=snap_summary,
             generated_at=datetime.now(timezone.utc).isoformat(),
         )
+
+
+# Debounced regeneration state for verified updates & approved escalations
+_LAST_REGEN_BY_INCIDENT: dict[int, float] = {}
+_CACHED_REGENERATED_IAPS: dict[int, dict[str, Any]] = {}
+
+
+async def schedule_debounced_agent_regeneration(
+    incident_id: int,
+    session_factory: Any = None,
+    force: bool = False,
+    close_session: bool = True,
+) -> bool:
+    """
+    Regenerate IAP/SITREP on VERIFIED update or approved escalation, debounced by
+    AGENT_REGEN_DEBOUNCE_SECONDS so rapid bursts coalesce cleanly.
+    """
+    import time
+
+    from app.core.config.settings import settings
+
+    now_m = time.monotonic()
+    last_m = _LAST_REGEN_BY_INCIDENT.get(incident_id, -1e9)
+    debounce_s = float(settings.AGENT_REGEN_DEBOUNCE_SECONDS)
+    if not force and debounce_s > 0 and (now_m - last_m) < debounce_s:
+        return False
+
+    _LAST_REGEN_BY_INCIDENT[incident_id] = now_m
+    if session_factory is None:
+        from app.core.database.session import SessionLocal
+
+        session_factory = SessionLocal
+
+    db = session_factory()
+    try:
+        agent = IncidentIntelligenceAgent()
+        iap = await agent.generate_incident_action_plan(db, incident_id)
+        _CACHED_REGENERATED_IAPS[incident_id] = iap.model_dump(mode="json")
+        try:
+            from app.core.websocket.manager import ws_manager
+
+            await ws_manager.broadcast_to_channel(
+                channel="incidents",
+                event_type="AI_RECALCULATED",
+                data={
+                    "incident_id": incident_id,
+                    "reason": "verified_update_or_escalation",
+                    "cited_field_updates": iap.cited_field_updates,
+                },
+            )
+        except Exception:
+            pass
+        return True
+    except Exception as exc:
+        logger.warning("debounced_agent_regeneration_failed", incident_id=incident_id, error=str(exc))
+        return False
+    finally:
+        if close_session:
+            db.close()

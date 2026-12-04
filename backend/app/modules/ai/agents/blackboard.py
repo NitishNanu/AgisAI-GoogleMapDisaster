@@ -34,7 +34,6 @@ from app.modules.audit.service import AuditService
 from app.modules.hospital.models import Hospital
 from app.modules.incident.models import Incident
 from app.modules.resource.models import RescueTeam
-from app.modules.simulation.engine import DigitalTwinEngine
 from app.services.geospatial_service import haversine_distance_meters
 
 logger = structlog.get_logger("aegis_ai.agents.blackboard")
@@ -86,6 +85,12 @@ class DispatcherAgent:
         disaster_type = (incident.disaster_type or "FIRE").upper()
         type_weights = self.TYPE_PENALTIES.get(disaster_type, {})
 
+        from app.modules.incident.models import FieldIntelligence
+
+        snap = db.query(FieldIntelligence).filter(FieldIntelligence.incident_id == incident.id).first()
+        req_vehicles = {str(v).upper() for v in (snap.requested_vehicles or [])} if snap else set()
+        field_conf = float(snap.confidence or 0.0) if snap else 0.0
+
         num_teams = len(teams)
         cost_matrix = np.zeros((1, num_teams))
         for j, t in enumerate(teams):
@@ -93,6 +98,8 @@ class DispatcherAgent:
             dist_km = dist_m / 1000.0
             v_type = getattr(t, "vehicle_type", getattr(t, "team_type", "RESCUE_VAN"))
             penalty = type_weights.get(v_type.upper(), 15.0)
+            if v_type.upper() in req_vehicles and field_conf > 0:
+                penalty = max(0.0, penalty - (6.0 * field_conf))
             cost_matrix[0, j] = dist_km + penalty
 
         if _SCIPY_AVAILABLE:
@@ -308,6 +315,18 @@ class GeospatialAgent:
             except Exception:
                 pass
 
+        # Include field-reported blocked roads from FieldIntelligence and Blackboard feed
+        field_blocked_roads: list[str] = []
+        try:
+            from app.modules.incident.models import FieldIntelligence
+
+            snap = db.query(FieldIntelligence).filter(FieldIntelligence.incident_id == incident.id).first()
+            if snap and snap.blocked_roads:
+                field_blocked_roads.extend(str(r) for r in snap.blocked_roads)
+                blocked_roads_count += len(snap.blocked_roads)
+        except Exception:
+            pass
+
         # Downwind plume propagation heading (meteorological convention: wind blows from wind_dir)
         plume_heading = (wind_dir + 180.0) % 360.0
 
@@ -343,6 +362,7 @@ class GeospatialAgent:
         content = {
             "hazard_radius_meters": radius_m,
             "blocked_roads_detected": blocked_roads_count,
+            "field_blocked_roads": field_blocked_roads,
             "safe_ingress_corridor": corridor_name,
             "evacuation_clearance_bearing_deg": safe_bearing,
             "perimeter_status": perimeter_status,
@@ -350,7 +370,8 @@ class GeospatialAgent:
             "rationale": (
                 f"Hazard perimeter assessed at {radius_m:.0f}m with wind from {wind_dir}°. "
                 f"Blocked road segments: {blocked_roads_count}. "
-                f"Safe ingress routing designated along {corridor_name} ({safe_bearing}° bearing)."
+                + (f"Field-reported obstructions: {', '.join(field_blocked_roads)}. " if field_blocked_roads else "")
+                + f"Safe ingress routing designated along {corridor_name} ({safe_bearing}° bearing)."
             ),
         }
 
@@ -498,6 +519,36 @@ class BlackboardCoordinator:
         self.medical = MedicalAgent()
         self.geospatial = GeospatialAgent()
         self.commander = CommanderAgent()
+
+    @staticmethod
+    def publish_field_event(
+        db: Session,
+        incident_id: int,
+        event_type: str,
+        content: dict[str, Any],
+    ) -> BlackboardMessage:
+        """
+        Publish typed field intelligence events (`FIELD_UPDATE`, `ROAD_BLOCKED`,
+        `ESCALATION_PROPOSED`, `HAZARD_REPORTED`) onto the shared blackboard.
+        """
+        latest_round = (
+            db.query(func.max(BlackboardMessage.round_number))
+            .filter(BlackboardMessage.incident_id == incident_id)
+            .scalar()
+            or 0
+        )
+        msg = BlackboardMessage(
+            incident_id=incident_id,
+            agent_name="FieldIntelligenceFeed",
+            round_number=latest_round,
+            message_type=event_type,
+            content=content,
+            status="ACTIVE",
+        )
+        db.add(msg)
+        db.commit()
+        db.refresh(msg)
+        return msg
 
     def run_round(self, db: Session, incident_id: int, user_id: int | None = None) -> list[BlackboardMessage]:
         incident = db.query(Incident).filter(Incident.id == incident_id).first()
