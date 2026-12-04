@@ -19,8 +19,11 @@
   - `OPERATIONAL` &rarr; `{MEDEVAC, COMPLETED, CANCELLED}`
   - `MEDEVAC` &rarr; `{COMPLETED, CANCELLED}`
   - `COMPLETED`, `CANCELLED` &rarr; terminal.
-- **Row-Level Locking & Sync**: `AssignmentService` PostgreSQL `SELECT ... FOR UPDATE` locks ke saath double-dispatch block karta hai (`ACTIVE_MISSION_STATUSES`). Mission `COMPLETED`/`CANCELLED` hone par rescue team wapas `AVAILABLE` ho jati hai aur agar incident par koi aur active mission na ho toh incident `RESOLVED` (or `ACTIVE` on cancel) ho jata hai.
-- **Frontend Stepper (`MissionControl.jsx`)**: UI progress stepper `DISPATCHED -> EN_ROUTE -> ARRIVED -> OPERATIONAL -> MEDEVAC -> COMPLETED` render karta hai aur **`Focus Route`** click karne par map `activeRoute` `<Polyline>` focus karta hai. (Historical city replay scrubber **Digital Twin** tab mein hai, Missions tab mein nahi.)
+- **Row-Level Locking, WebSocket Sync & Auto-Cleanup**:
+  - `AssignmentService` PostgreSQL `SELECT ... FOR UPDATE` locks ke saath double-dispatch (`409 Conflict`) block karta hai (`ACTIVE_MISSION_STATUSES`).
+  - Dispatch ya AI decision execution par backend `MISSION_CREATED` + `AI_DECISION_EXECUTED` broadcast karta hai (`missions` / `ai`), aur `Dashboard.jsx` auto-refresh karke duplicate dispatch button ki jagah active mission status badge dikhata hai.
+  - Mission `COMPLETED`/`CANCELLED` hone par rescue team wapas `AVAILABLE` ho jati hai; agar incident par koi aur active mission na ho toh `COMPLETED` case mein incident `RESOLVED` hota hai **aur saath hi `AIDecisionRepository.expire_pending_for_incident()` us incident ki bachi hui `REVIEW_REQUIRED` AI recommendations ko `EXPIRED` kar deta hai**.
+- **Frontend Stepper (`MissionControl.jsx`)**: UI progress stepper `DISPATCHED -> EN_ROUTE -> ARRIVED -> OPERATIONAL -> MEDEVAC -> COMPLETED` render karta hai (direct `MEDEVAC` from `ARRIVED`/`ON_SCENE`/`OPERATIONAL` included) aur **`Focus Route`** click karne par map `activeRoute` `<Polyline>` focus karta hai. (Historical city replay scrubber **Digital Twin** tab mein hai, Missions tab mein nahi.)
 
 ### 2. Autonomous Mission Agent (`MissionOperationsAgent`)
 - **Source File**: `backend/app/modules/ai/agents/mission_agent.py`
@@ -29,7 +32,7 @@
   - **Medical Mismatch**: `critical_patients > 5` par non-`AMBULANCE`/`HELICOPTER` unit assigned ho.
   - **Light Crew Warning**: High/Critical incident par `members < 4`.
   *(Note: Fuel/Battery `<15%` check static `EnergyLevelConstraint` mein hai jo AI Decision Engine candidates filter karta hai.)*
-- **SITREP Synthesis (`POST /api/v1/agents/mission/{assignment_id}/sitrep` ya `/api/v1/missions/{id}/sitrep`)**: Mission telemetry aur anomalies combine karke tactical SITREP aur next steps return karta hai (Ollama LLM + deterministic template fallback).
+- **SITREP Synthesis (`POST /api/v1/agents/mission/{assignment_id}/sitrep` ya `/api/v1/missions/{id}/sitrep`)**: Mission telemetry, anomalies, aur prompt-isolated `FieldIntelligence` updates (`<<<BEGIN_FIELD_REPORTS_DATA>>>` with `[Update #ID]` citations) combine karke tactical SITREP aur next steps return karta hai (Ollama LLM + deterministic template fallback).
 
 ### 3. Dynamic Medevac Allocation & Road Routing
 - **Source Routes**: `POST /api/v1/missions/{assignment_id}/medevac` aur `POST /api/v1/agents/mission/{assignment_id}/medevac`

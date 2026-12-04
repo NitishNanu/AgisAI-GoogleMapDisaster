@@ -18,7 +18,10 @@ Yeh folder AegisAI platform ke har subsystem, uske exact source files, real algo
 | **07** | [07_ANALYTICS.md](./07_ANALYTICS.md) | **📊 Analytics** | Operational KPIs, incident breakdowns, resource utilization, hospital audit, AAR modal, CSV export |
 | **08** | [08_RESOURCES.md](./08_RESOURCES.md) | **🏥 Resources** | Hospitals (beds/ICU/O2/blood), Shelters (`current_occupancy <= capacity`), Rescue Fleet registry |
 | **09** | [09_SETTINGS_AND_QUICK_ACTIONS.md](./09_SETTINGS_AND_QUICK_ACTIONS.md) | **⚙️ Settings & Quick Actions** | Connection/role telemetry, F-25 JWT memory auth, Spawn Incident, What-If Simulator, Scenario Library |
-| **10** | [10_ADVANCED_FEATURES_AND_ENDPOINTS.md](./10_ADVANCED_FEATURES_AND_ENDPOINTS.md) | **Core Infrastructure & Modals** | 4-Agent Blackboard, Hazard-Aware Routing, ICS PDF export, SHA-256 Audit Chain, Offline Idempotency, Feeds |
+| **10** | [10_ADVANCED_FEATURES_AND_ENDPOINTS.md](./10_ADVANCED_FEATURES_AND_ENDPOINTS.md) | **Core Infrastructure & Modals** | 5-Step Blackboard (`FieldIntelligenceFeed`), Hazard Routing, ICS PDF, SHA-256 Audit, DB Timeouts |
+| **11** | [11_LIVE_FEEDBACK_AND_AI_CALCULATION.md](./11_LIVE_FEEDBACK_AND_AI_CALCULATION.md) | **Live Feedback → AI Math** | `FieldIntelligenceService` decay/weights, Escalation thresholds, TreeSHAP proxy, Decision Engine & HITL |
+| **12** | [12_EVERY_ENDPOINT_REFERENCE.md](./12_EVERY_ENDPOINT_REFERENCE.md) | **Every Endpoint (All 169 Routes)** | Complete catalog of all HTTP + WebSocket routes (Why, How, What & Auth/Roles) |
+| **—** | [VIVA_TEACHER_GUIDE.md](./VIVA_TEACHER_GUIDE.md) | **Viva & Examiner Guide** | Plain-English story, Predictive AI, Tactical Decision Review, Citizen Feedback & FAQ |
 
 ---
 
